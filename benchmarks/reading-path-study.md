@@ -47,10 +47,19 @@ The changes are disclosed in the report.
 
 ## Results
 
-| Stack | Identity-document answers correct (synthetic) |
-|---|---|
-| **Vision (reference)** | **87.7%** |
-| OCR + cloud text | 70.3% |
+Correct answers on synthetic documents, as k/n with 95% Wilson intervals. Local vision ran on a
+100-document subset because of time; that cut was recorded before its run.
+
+| Stack | Identity documents | Qualifications | Supporting documents | Honest packs wrongly flagged |
+|---|---|---|---|---|
+| **Vision (reference)** | **526/600 = 87.7%** (84.8–90.1) | 80/80 = 100% (95.4–100) | 140/140 = 100% (97.3–100) | 0/40 |
+| OCR + cloud text | 422/600 = 70.3% (66.6–73.9) | 80/80 = 100% (95.4–100) | 140/140 = 100% (97.3–100) | 0/40 |
+| OCR + local text | 445/600 = 74.2% (70.5–77.5) | 80/80 = 100% (95.4–100) | 46/140 = 32.9% (25.6–41.0) | 0/40 |
+| Local vision | 148/180 = 82.2% (76.0–87.1) | 40/40 = 100% (91.2–100) | 4/69 = 5.8% (2.3–14.0) | 0/10 |
+
+Supporting documents count only answers that are right **and** in a form the pipeline accepts. The
+local stacks had the content right in 140/140 and 69/69, but wrote dates in formats the pipeline
+rejects.
 
 What happened with each alternative:
 - **OCR + cloud text** lost its ground on identity documents. On qualifications and supporting documents, it matched vision.

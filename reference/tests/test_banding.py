@@ -19,10 +19,11 @@ bands = st.sampled_from(list(Band))
 
 def test_band_thresholds():
     assert band_for(1.0) is Band.GREEN
-    assert band_for(8 / 9) is Band.GREEN
-    assert band_for(0.8) is Band.AMBER
-    assert band_for(13 / 18) is Band.AMBER
-    assert band_for(0.5) is Band.RED
+    assert band_for(0.9) is Band.GREEN
+    assert band_for(0.8999) is Band.AMBER
+    assert band_for(0.7) is Band.AMBER
+    assert band_for(0.6999) is Band.RED
+    assert band_for(0.0) is Band.RED
 
 
 def test_empty_extraction_must_not_be_green_postmortem_regression():

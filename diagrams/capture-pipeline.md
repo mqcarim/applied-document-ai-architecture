@@ -12,7 +12,7 @@ flowchart TD
     OCR --> PROMPT["Build prompt<br/>instruction → JSON shape → few-shot<br/>→ fields → line items → OCR text"]
     FS[("Few-shot store<br/>pgvector, MiniLM 384-d")] -- "3 nearest corrections<br/>per field, same template" --> PROMPT
     PROMPT --> EXT["LLM extraction<br/>JSON mode, low temperature"]
-    EXT --> CONF["Per-field confidence<br/>OCR match 4/9 · OCR conf 2/9 · overlap 3/9"]
+    EXT --> CONF["Per-field confidence<br/>OCR match · token overlap · OCR confidence"]
     CONF --> BAND["Document band = worst field band"]
     BAND --> FLOOR{"Completeness floor<br/>(escalate only)"}
     FLOOR -- "extraction failed, empty,<br/>or header answer truncated" --> RED["Red: exception queue"]

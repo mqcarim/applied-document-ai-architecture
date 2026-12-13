@@ -27,7 +27,12 @@ class Band(IntEnum):
     RED = 2
 
 
-def band_for(score: float, green_at: float = 8 / 9, amber_at: float = 13 / 18) -> Band:
+# Illustrative defaults. A real deployment sets these per document template from a labelled set.
+GREEN_AT = 0.9
+AMBER_AT = 0.7
+
+
+def band_for(score: float, green_at: float = GREEN_AT, amber_at: float = AMBER_AT) -> Band:
     if score >= green_at:
         return Band.GREEN
     if score >= amber_at:

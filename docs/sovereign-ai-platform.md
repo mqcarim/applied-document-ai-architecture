@@ -103,12 +103,12 @@ Full results, including silent errors, are in the [extraction benchmark](../benc
 
 | Signal | Weight |
 |---|---|
-| Best fuzzy match of the value against any OCR line | 4/9 |
-| Mean OCR engine confidence | 2/9 |
-| Token overlap between the value and the OCR text | 3/9 |
+| Best fuzzy match of the value against any OCR line | largest |
+| Token overlap between the value and the OCR text | middle |
+| Mean OCR engine confidence | smallest |
 
-- **Why the weights are ninths.** An earlier version had a fourth, model-probability term. No provider returned usable probabilities, so the term was removed and the remaining weights renormalised.
-- **Bands.** Defaults are green at ≥ 8/9 and amber at ≥ 13/18. Templates can override both, and amber can also be overridden per field.
+- **Why the engine's own confidence counts least.** It says how sure the OCR is about the characters, not whether the extracted value is on the page. An earlier version also had a model-probability term; no provider returned usable probabilities, so it was removed and the remaining weights renormalised.
+- **Bands.** A green threshold and a lower amber threshold, with defaults set from labelled documents. Templates can override both, and amber can also be overridden per field.
 
 **Fail-closed floors.** After banding, two floors run. Both can only escalate a band, never relax one:
 
@@ -146,7 +146,7 @@ Retrieval is **one SQL function**, which applies the permission check, both retr
 ```text
 allowed_vaults  = vaults WHERE acl_allows(vault.groups, caller.groups)   -- computed once
 vector_branch   = chunks JOIN allowed_vaults
-                  WHERE cosine_distance(chunk, query) <= 0.6
+                  WHERE cosine_distance(chunk, query) <= CUTOFF   -- a fixed distance cut-off
                   RANK BY cosine_distance                                 -- capped
 text_branch     = chunks JOIN allowed_vaults
                   WHERE full_text_match(chunk, query)
@@ -157,6 +157,7 @@ score(chunk)    = 1/(60 + vector_rank) + 1/(60 + text_rank)               -- rec
 - **Permissions before ranking.** A chunk the caller cannot see never enters either branch. Nothing is retrieved and then filtered in application code, so ranking cannot reveal that a restricted document exists.
 - **One place for permission logic.** The vault access check is a single SQL function, joined into every retrieval branch, so there is one place to audit.
 - **Why RRF.** Cosine distances and full-text ranks are on different scales. Fusing ranks with k = 60 avoids tuning a weighted score, and holds up when one branch returns nothing, such as an exact invoice number the embedding model handles badly.
+- **The vector cut-off.** A fixed cosine-distance cut-off drops weak neighbours, so a query with no good match returns nothing from the vector branch instead of its least-bad chunks. It was checked against a synthetic retrieval evaluation (see limitations), not against real queries.
 - **Citations.** The agent's search tool returns chunks with document IDs and is instructed to cite them. Citations are not yet checked by code.
 
 ## 7. The LLM gateway

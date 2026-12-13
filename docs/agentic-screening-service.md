@@ -1,6 +1,6 @@
 # Agentic document screening service
 
-*Multi-agent system. Status: pilot (December 2026). This document covers architecture only; there is no source code in this repository.*
+*Multi-agent system. Status: live (December 2026). This document covers architecture only; there is no source code in this repository.*
 
 ## Contents
 1. [Problem and design stance](#1-problem-and-design-stance)

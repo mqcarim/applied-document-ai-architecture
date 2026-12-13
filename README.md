@@ -19,7 +19,7 @@ This repository explains two document-AI systems I designed and built: how they 
 → [Architecture write-up](docs/sovereign-ai-platform.md)
 
 ### 2. Agentic document screening service
-*Multi-agent system · Status: pilot (December 2026)*
+*Multi-agent system · Status: live (December 2026)*
 
 - **What it does.** Checks the documents in a submission pack against what the submitter declared.
 - **Agents.** Four model-backed agents with separate roles read the documents, screen for injected instructions, assess the evidence and check that assessment with a model from a different family.

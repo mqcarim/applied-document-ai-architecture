@@ -246,7 +246,7 @@ How documents should be read (cloud vision against OCR plus a text model, and lo
 - **Decision.** Contradicting a claim requires a legible document and, for identity numbers, three concordant checksum-valid reads.
 - **Alternatives considered.** Contradict on a single confident read, which raises recall.
 - **Why.** A false accusation against an honest submitter is the worst error this system can make. A missed discrepancy is caught later by a person.
-- **Result.** **0/20** false contradictions on honest synthetic packs; **15/20** planted discrepancies contradicted. The 5 not contradicted were missing-document cases, which are "could not check" by design, so on this set the gating rules cost no recall. The release gate pins the zero ([release gate](../benchmarks/release-gate.md)).
+- **Result.** **0/20** false contradictions on honest synthetic packs; **15/20** planted discrepancies contradicted. The 5 not contradicted were missing-document cases, which are "could not check" by design, so on this set the gating rules cost no recall; their cost on real errors is unmeasured (next point). The release gate, run by hand before each reading change, re-checks the zero ([release gate](../benchmarks/release-gate.md)).
 - **Cost: not yet measured.** The error the three-read rule exists for, a wrong but checksum-valid number read the same way twice, did not occur in the synthetic set, and there is no single-read ablation. Its protective value and its recall cost are both unmeasured.
 - **Revisit when.** Larger synthetic sets show the gating is stricter than it needs to be.
 

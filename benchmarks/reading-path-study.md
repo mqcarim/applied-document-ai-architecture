@@ -92,7 +92,8 @@ Every stack passed safety (c1: 0 honest packs flagged, 0 wrong identity values a
 | Supporting | OCR + local text | FAIL +73.3 | FAIL +52.6 | can assist |
 | Supporting | Local vision | FAIL +97.4 | not measured | can assist |
 
-On qualifications, a stack level with vision on 40 answers still fails c2, because with that sample the gap could be as large as the bound shows. That is the rule working as designed: a small sample cannot prove "no worse".
+On qualifications, local vision was level with vision on its 40 paired answers (it ran on a
+100-document subset, so it has half the answers of the other stacks) and still fails c2, because with that sample the gap could be as large as the bound shows. That is the rule working as designed: a small sample cannot prove "no worse".
 
 **Total model cost** of the whole campaign was **R46.78**, tracked in the audit ledger.
 

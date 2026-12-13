@@ -31,9 +31,9 @@ flowchart LR
    Real-world impact could not be determined, and the write-up says so.
    [Case study](benchmarks/extraction-benchmark.md#case-study-the-fail-open-defect)
 2. **No honest submitter was accused: 0/20 false contradictions** on held-out synthetic packs
-   (95% CI 0–16%), pinned by a release gate run before each reading change. Against 100 real decisions it abstained on 25, and on
-   the other 75 its agreement with people is kappa 0.0, because it checks evidence and they judged fit; the write-up explains why
-   that is expected and what it cannot show. [Screening service](docs/agentic-screening-service.md#121-deterministic-decision-gate-vs-llm-judgment)
+   (95% CI 0–16%), re-checked by a release gate run by hand before each reading change. On 100
+   real human decisions it abstained on 25 and agreed at chance on the rest (kappa 0.0), as
+   expected: it checks evidence, people judged fit. [Screening service](docs/agentic-screening-service.md#121-deterministic-decision-gate-vs-llm-judgment)
 3. **A multi-agent investigator was not shown to beat single-shot RAG** (62/100 vs 68/100,
    McNemar p = 0.31) and cost about 16× more, so it did not ship. The test could not rule out a
    small gain for the agent, and says so. [RAG vs agent](benchmarks/rag-vs-agent-test.md)
@@ -65,7 +65,8 @@ numbers are aggregates from them, labelled synthetic or real.
 2. **Never contradict on evidence a person could not read.** A contradiction needs a legible
    document; an identity contradiction needs three concordant checksum-valid reads. Result: 0/20
    false contradictions and 15/20 planted discrepancies caught; the 5 missed were missing
-   documents, and the rule's own recall cost is unmeasured. [12.2](docs/agentic-screening-service.md#122-recall-vs-false-contradictions)
+   documents, so the rules cost no recall on this set; their cost on the error they guard
+   against (a wrong, checksum-valid number read the same way twice) is unmeasured. [12.2](docs/agentic-screening-service.md#122-recall-vs-false-contradictions)
 3. **Agents must earn their place.** The investigator above stays experimental; the product's
    assistant is a bounded tool-calling loop of at most five rounds. [10.4](docs/sovereign-ai-platform.md#104-single-shot-rag-vs-a-multi-agent-investigator)
 4. **CPU appliance, cloud models behind a sovereignty gate.** A 7B local model got 51.4% of header

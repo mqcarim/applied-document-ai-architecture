@@ -27,9 +27,15 @@ jobs:
       - run: uv run --with "mutmut==3.*" mutmut export-cicd-stats
       - run: cat mutants/mutmut-cicd-stats.json
       - run: uv run --with "mutmut==3.*" mutmut results --all true | tee mutmut-results.txt
+      - name: diffs of surviving and untested mutants
+        run: |
+          uv run --with "mutmut==3.*" mutmut results | awk -F: '/survived|no tests/{gsub(/^ +/,"",$1); print $1}' > survivors.txt
+          while read -r m; do echo "=== $m"; uv run --with "mutmut==3.*" mutmut show "$m"; done < survivors.txt > survivors.diff
+          wc -l survivors.txt survivors.diff
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutmut-results
           path: |
             reference/mutants/mutmut-cicd-stats.json
             reference/mutmut-results.txt
+            reference/survivors.diff

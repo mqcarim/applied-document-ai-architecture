@@ -8,3 +8,5 @@ __pycache__/
 dist/
 mutants/
 mutmut-results.txt
+survivors.txt
+survivors.diff

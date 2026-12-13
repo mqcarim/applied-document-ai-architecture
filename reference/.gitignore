@@ -6,3 +6,5 @@ __pycache__/
 .hypothesis/
 *.egg-info/
 dist/
+mutants/
+mutmut-results.txt

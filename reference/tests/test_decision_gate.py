@@ -213,3 +213,49 @@ def test_unverifiable_never_yields_proceed(kinds):
     claims = [make[k](str(i)) for i, k in enumerate(kinds)]
     if any(k != "supported" for k in kinds) or not kinds:
         assert decide(claims).outcome is not Outcome.PROCEED
+
+
+def test_luhn_rejects_anything_that_is_not_a_plain_digit_string():
+    for text in ("", "abc", "7992739871x", "7992 7398 713", "-79927398713"):
+        assert luhn_valid(text) is False
+
+
+def test_luhn_doubles_every_second_digit_from_the_right():
+    # "42": doubling the 4 gives 8 (no correction needed, 8 <= 9), and 8 + 2 = 10.
+    # Subtracting 9 from 8 would give 1 + 2 = 3 and wrongly reject it.
+    assert luhn_valid("42")
+    assert not luhn_valid("43")
+    # 9 doubles to 18, corrected to 9 (18 - 9): "59" -> 9 + (5*2-9 = 1) = 10
+    assert luhn_valid("59")
+    # a longer reference number from the Luhn literature
+    assert luhn_valid("4539578763621486") and not luhn_valid("4539578763621487")
+
+
+def test_luhn_rejects_unicode_digits_that_are_not_ascii():
+    # str.isdigit() accepts superscript and other Unicode digits that int() cannot parse;
+    # found by a generated mutation run. Such input must be invalid, not a crash.
+    for s in ["²", "12²", "١٢٣٤", "１２３"]:
+        assert luhn_valid(s) is False
+
+
+def test_evidence_exactly_at_both_floors_counts_as_legible():
+    at_floors = Claim("c", "declared", (Evidence("other", CONFIDENCE_FLOOR, LEGIBILITY_FLOOR),))
+    assert claim_status(at_floors) is Status.CONTRADICTED
+    agreeing = Claim("c", "declared", (Evidence("declared", CONFIDENCE_FLOOR, LEGIBILITY_FLOOR),))
+    assert claim_status(agreeing) is Status.SUPPORTED
+
+
+def test_evidence_just_below_either_floor_is_ignored():
+    below_confidence = Evidence("other", CONFIDENCE_FLOOR - 0.001, 1.0)
+    below_legibility = Evidence("other", 1.0, LEGIBILITY_FLOOR - 0.001)
+    assert claim_status(Claim("c", "declared", (below_confidence,))) is Status.UNVERIFIABLE
+    assert claim_status(Claim("c", "declared", (below_legibility,))) is Status.UNVERIFIABLE
+
+
+def test_the_result_carries_the_status_of_every_claim_by_id():
+    result = decide([supported("s1"), unverifiable("u1"), contradicted("c1")])
+    assert result.statuses == {
+        "s1": Status.SUPPORTED,
+        "u1": Status.UNVERIFIABLE,
+        "c1": Status.CONTRADICTED,
+    }

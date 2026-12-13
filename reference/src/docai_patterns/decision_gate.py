@@ -53,7 +53,9 @@ class Claim:
 
 def luhn_valid(number: str) -> bool:
     """Synthetic checksum used as a stand-in for an identity-number check."""
-    if not number.isdigit():
+    # isascii() first: str.isdigit() also accepts Unicode digits such as superscripts,
+    # some of which int() cannot parse. Identity numbers are ASCII digits only.
+    if not (number.isascii() and number.isdigit()):
         return False
     total = 0
     for i, ch in enumerate(reversed(number)):

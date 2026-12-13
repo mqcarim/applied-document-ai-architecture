@@ -5,6 +5,7 @@ from hypothesis import strategies as st
 
 from docai_patterns.banding import (
     Band,
+    Extraction,
     assess_extraction,
     band_extraction,
     band_for,
@@ -119,3 +120,41 @@ def test_setting_a_floor_flag_never_lowers_the_band(base, failed, incomplete, tr
         base, extraction_failed=failed, incomplete=incomplete, truncated_list=truncated
     )
     assert flagged >= plain
+
+
+def test_a_successful_extraction_is_recorded_as_not_failed():
+    result = extract_or_fail(lambda: {"total": 0.97})
+    assert result.extraction_failed is False
+    assert result.failure_reason is None
+    assert dict(result.field_scores) == {"total": 0.97}
+
+
+def test_a_failure_without_a_recorded_reason_still_explains_itself():
+    result = assess_extraction(Extraction({}, extraction_failed=True))
+    assert result.band is Band.RED
+    assert result.reasons == ("extraction failed",)
+
+
+def test_failure_is_red_whatever_the_field_scores_say():
+    failed = Extraction({"total": 0.99}, extraction_failed=True, failure_reason="boom")
+    result = assess_extraction(failed)
+    assert result.band is Band.RED
+    assert result.reasons == ("boom",)
+    assert band_extraction(failed) is Band.RED
+
+
+def test_a_truncated_list_alone_floors_an_otherwise_green_extraction_at_amber():
+    clean = Extraction({"total": 0.99}, extraction_failed=False)
+    assert assess_extraction(clean).band is Band.GREEN
+    truncated = assess_extraction(clean, truncated_list=True)
+    assert truncated.band is Band.AMBER
+    assert truncated.reasons == ("list truncated",)
+
+
+def test_band_extraction_honours_every_floor_it_is_given():
+    clean = Extraction({"total": 0.99}, extraction_failed=False)
+    assert band_extraction(clean) is Band.GREEN
+    assert band_extraction(clean, incomplete=True) is Band.AMBER
+    assert band_extraction(clean, truncated_list=True) is Band.AMBER
+    assert band_extraction(clean, required_fields={"total", "date"}) is Band.AMBER
+    assert band_extraction(clean, required_fields={"total"}) is Band.GREEN

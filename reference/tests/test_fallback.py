@@ -5,7 +5,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from docai_patterns.fallback import (
+    FallbackResult,
     Ok,
+    Outcome,
     PolicyBlock,
     ProviderError,
     Refusal,
@@ -109,3 +111,28 @@ def test_raised_connection_error_is_a_provider_error_and_falls_back():
     assert result.outcome == Ok("ok") and result.tried == 2
     only = call_with_fallback([raising(ConnectionError("reset"))], "req")
     assert only.outcome == ProviderError("ConnectionError")
+
+
+def test_every_provider_receives_the_request_unchanged():
+    seen: list[str] = []
+
+    def failing(request: str) -> Outcome:
+        seen.append(request)
+        return ProviderError("5xx")
+
+    def raising(request: str) -> Outcome:
+        seen.append(request)
+        raise TimeoutError
+
+    def answering(request: str) -> Outcome:
+        seen.append(request)
+        return Ok(request.upper())
+
+    result = call_with_fallback([failing, raising, answering], "req-7")
+    assert seen == ["req-7", "req-7", "req-7"]
+    assert result == FallbackResult(Ok("REQ-7"), tried=3)
+
+
+def test_no_providers_is_a_caller_error_that_says_so():
+    with pytest.raises(ValueError, match=r"^at least one provider is required$"):
+        call_with_fallback([], "req")

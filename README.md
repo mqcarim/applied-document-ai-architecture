@@ -39,7 +39,7 @@ flowchart LR
    small gain for the agent, and says so. [RAG vs agent](benchmarks/rag-vs-agent-test.md)
 
 **What you can run and check here:** [`reference/`](reference/), five of the safety patterns as
-a small package: 83 tests, strict type checks, and a mutation check in CI that applies 22
+a small package: 127 tests, strict type checks, and a mutation check in CI that applies 22
 hand-written breaks and fails unless the tests catch each one. Five of the 22 were added after an
 independent review found breaks the tests missed; the list is chosen by hand, not generated. The evaluation method is reproducible end to
 end in [grounded-qa-lab](https://github.com/mqcarim/grounded-qa-lab), a public lab with its own

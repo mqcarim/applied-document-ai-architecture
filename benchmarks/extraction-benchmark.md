@@ -1,0 +1,135 @@
+# Extraction benchmark
+
+*All documents in this benchmark are **synthetic**. No customer documents were used.*
+
+**Question.** How accurate is the capture pipeline end to end? How often does it approve a wrong document without a person seeing it? And which changes actually help?
+
+**Headline**
+- Benchmark-driven changes raised fully correct documents from **48% to 65%**.
+- Setting reasoning effort to *low* cut model cost from **$2.55 to $1.31 per 1,000 documents** and removed every truncated answer.
+- The benchmark found a **fail-open defect** that monitoring had missed ([case study](#case-study-the-fail-open-defect)).
+
+---
+
+## Method
+
+### Dataset
+- **Documents.** 60 synthetic delivery notes, generated from a seed and rendered in several variants: clean, scanned, degraded, long, and without a QR code.
+- **Ground truth.**
+  - **Header fields:** 6 per document (document number, order number, account number, date, customer name, delivery address).
+  - **Line items:** 268 in total (SKU, quantity, unit, description).
+
+### Harness
+Documents are dropped into a dedicated evaluation folder and run through the **live pipeline**: the same intake, OCR, extraction, confidence and routing code that real documents use. A scorer compares the output with the ground truth.
+
+**Metrics**
+
+| Metric | Definition |
+|---|---|
+| Fully correct | Every header field correct |
+| Straight-through | Share of documents banded green (auto-approved) |
+| Silent error | A document with a wrong value that was still auto-approved. This is the metric that matters most |
+| Error catch rate | Share of wrong documents that were sent to a person |
+| Field accuracy | Per header field |
+| Line-item recall | SKU, quantity and unit all correct |
+| Calibration | Observed accuracy within each confidence bin |
+| Latency | p50 and p90, from file drop to result |
+
+### Discipline
+- **Each change was run twice.** That shows the noise floor, so a difference has to be larger than the run-to-run variation before it counts.
+- **Threshold changes are replayed first.** They run offline against stored results before anyone changes live thresholds.
+- **Like-for-like comparisons only.** When a run loses documents, results are compared on the documents both runs completed, and lost documents are reported on their own line.
+
+---
+
+## Results
+
+### Changes driven by the benchmark
+
+| Change | Effect | Evidence |
+|---|---|---|
+| English OCR recogniser (the default dropped the spaces between words) | Fully correct documents **48% → 65%**; multi-word values found verbatim **12.2% → 87.8%**; character error rate **10.9% → 5.1%** | Each run twice |
+| Reasoning effort *low* on the reasoning model | Truncated or failed calls **6–8 per run → 0**; cost **$2.55 → $1.31** per 1,000 documents | Reasoning tokens shared the output budget and crowded out the answer on long documents |
+| Completeness floor (fail closed) | Silent errors **17 → 13**; error catch rate **50% → 65%** | Like-for-like on the 58 documents both runs completed |
+
+### Current state
+Representative run on the reasoning model at low effort, with English OCR:
+
+| Measure | Result |
+|---|---|
+| Documents completed | 60 / 60 |
+| Straight-through (green) | 75% |
+| Fully correct | 65% |
+| Silent errors (wrong but auto-approved) | 7, which is 16% of green documents |
+| Error catch rate (wrong documents sent to a person) | 67% |
+| Field accuracy | document number 100%, account number 98%, date 93%, customer name 90%, delivery address 87%, order number 77% |
+| Line-item recall (SKU + quantity + unit) | 93% |
+| Field accuracy by variant | clean 100%, scanned 97%, degraded 54% |
+| Latency | about 13–14 s p50 and 25–30 s p90, end to end |
+| Cloud cost | about $0.00152 per document |
+
+### Calibration: a negative finding
+In the 0.95–0.99 confidence bin, observed accuracy was only **63%**. The confidence score measures whether the value appears on the page, not whether it is right. A value can be printed on the page and still be in the wrong field.
+
+What this means in practice:
+- Thresholds alone cannot remove silent errors.
+- The score is used only together with worst-field banding and the completeness floor.
+- Calibration is listed as a [known limitation](../docs/sovereign-ai-platform.md#11-known-limitations-and-next-steps).
+
+### On-box comparison
+The same prompts were sent to a 7-billion-parameter local model on CPU and to the cloud pipeline, using 12 of the synthetic documents:
+
+| Pipeline | Header fields correct | Time per document |
+|---|---|---|
+| Local, CPU | 51.4% | about 208 s |
+| Cloud | 88.9% | — |
+
+Local inference is therefore a sovereignty option, not a cost saving.
+
+---
+
+## Case study: the fail-open defect
+
+*Blameless postmortem, condensed. All impact figures come from the synthetic benchmark.*
+
+**Summary.** When the AI extraction step returned nothing, the document's band was computed from its barcode fields alone. It came out green, and the document was auto-approved with its AI fields empty. The benchmark found this the day it was first run. No alert, metric or review would have caught it.
+
+**Trigger.** A provider withdrew the extraction model, and every AI call began to fail. On the synthetic benchmark, documents kept being approved anyway. There were no end-customer deployments at the time.
+
+**Root cause.** Two faults combined:
+1. **Banding.** The document band was the worst of its field bands, and the worst of zero AI fields evaluated to green. Barcode fields, which are reliable, were then patched green.
+2. **Error handling.** An exception in the AI call was turned into an empty result, so the banding step had nothing to object to.
+
+**Fix.** A completeness floor that can only escalate:
+- An AI failure, an empty answer or a truncated header answer gives **red**. A truncated line-item answer gives at least **amber**.
+- A blank required header field gives at least **amber**.
+- Unit tests pin each rule.
+
+**Impact of the fix,** like-for-like on the 58 documents both runs completed:
+
+| | Before | After |
+|---|---|---|
+| Silent errors | 17 | 13 |
+| Error catch rate | 50% | 65% |
+| Lost (no output), own row | 0 | 2 |
+
+The two lost documents had been silent errors before. They left the count without being fixed, which is why lost documents are reported separately rather than counted as improvements.
+
+**What went well**
+- The benchmark caught the defect within a day of existing.
+- The fix can only escalate a band, so it cannot introduce a new silent error.
+
+**What didn't**
+- A second code path that produces bands had the same defect and survived the first fix. A later search for the same pattern found and fixed it.
+
+**Lessons**
+- **"Worst of nothing" needs a defined value, and it must be the unsafe one.** Any aggregation over an empty set in a safety decision should fail closed.
+- **Never turn an exception into an empty result in a decision path.** Empty is a valid-looking answer.
+- **Fix the class, not the instance.** Search every path that makes the same decision.
+- **Guard it with a gate.** A benchmark that finds a defect should then gate releases, so the defect cannot come back unnoticed.
+
+**Follow-ups**
+- Alert on green documents with zero AI-sourced fields.
+- Alert when the AI failure rate rises while the green rate stays flat.
+- Record the reason for each band with the result.
+- Make the synthetic benchmark a release gate.

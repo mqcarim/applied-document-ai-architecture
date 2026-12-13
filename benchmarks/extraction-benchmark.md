@@ -134,7 +134,7 @@ The two lost documents had been silent errors before. They left the count withou
 
 **What didn't**
 - The defect lived for four months because nothing measured the end-to-end decision on known-truth documents until then.
-- A second code path that produces bands had the same defect and survived the first fix for two days. A search for the same pattern found and fixed it.
+- A second code path that produces bands had the same defect. A search for the same pattern found it two days after the first fix, and it was fixed the next day.
 
 **Lessons**
 - **"Worst of nothing" needs a defined value, and it must be the unsafe one.** Any aggregation over an empty set in a safety decision should fail closed.

@@ -49,14 +49,19 @@ pytest
 
 ## Are the tests meaningful?
 
-`scripts/mutation_check.py` applies 17 hand-written breaks, one at a time, to a temporary
+`scripts/mutation_check.py` applies 22 hand-written breaks, one at a time, to a temporary
 copy of the package (the copy's `src` is put first on `PYTHONPATH`, so the mutated code is
 what runs). It fails unless the unmutated suite passes and every break makes pytest fail.
 The breaks cover: empty-set worst band, fallback after a policy block, a raised timeout not
 falling back, the ACL filter, either retrieval branch removed, `RRF_K = 1`, decision-gate
 precedence swaps and ignoring `material`, the legibility floor, the derived `incomplete`
-flag, an empty ledger reported OK, the ledger sequence check, and each of timestamp, `seq`
-and previous hash dropped from the row hash. CI runs it on every matrix cell, together with
+flag, an empty ledger reported OK, the ledger sequence check, each of timestamp, `seq`
+and previous hash dropped from the row hash, the `prev_hash` link check removed, `BEGIN
+IMMEDIATE` weakened to a deferred `BEGIN`, a connection error not treated as a provider fault,
+the ACL needing all of a document's groups instead of any, and BM25 without IDF. The last five
+were added after an independent review hand-wrote mutants and those five survived. The list is
+hand-written, so it is evidence the listed behaviours are tested, not a general mutation score.
+CI runs it on every matrix cell, together with
 ruff, `mypy --strict` on `src`, and pytest against the installed package.
 
 ## Honest limits

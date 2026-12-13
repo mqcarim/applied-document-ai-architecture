@@ -137,6 +137,36 @@ MUTATIONS = [
         'return VerifyResult(allow_empty, 0, reason="EMPTY: 0 rows", empty=True)',
         'return VerifyResult(True, 0, reason="EMPTY: 0 rows", empty=True)',
     ),
+    (
+        "raised ConnectionError not treated as a provider error",
+        f"{PKG}/fallback.py",
+        "PROVIDER_FAULTS = (TimeoutError, ConnectionError)",
+        "PROVIDER_FAULTS = (TimeoutError,)",
+    ),
+    (
+        "ledger verify ignores the prev_hash link",
+        f"{PKG}/ledger.py",
+        "elif prev_hash != prev:",
+        "elif False:",
+    ),
+    (
+        "ledger append uses a deferred BEGIN",
+        f"{PKG}/ledger.py",
+        'self._db.execute("BEGIN IMMEDIATE")',
+        'self._db.execute("BEGIN")',
+    ),
+    (
+        "ACL requires ALL document groups instead of ANY",
+        f"{PKG}/retrieval.py",
+        "permitted = [d for d in corpus if d.groups & caller_groups]",
+        "permitted = [d for d in corpus if d.groups <= caller_groups]",
+    ),
+    (
+        "BM25 IDF dropped",
+        f"{PKG}/retrieval.py",
+        "idf = math.log(1 + (len(docs) - df[term] + 0.5) / (df[term] + 0.5))",
+        "idf = 1.0",
+    ),
 ]
 
 

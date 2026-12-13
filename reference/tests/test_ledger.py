@@ -322,3 +322,50 @@ def test_forged_row_relinked_into_the_chain_is_detected(tmp_path):
         c.execute("UPDATE ledger SET prev_hash = ? WHERE seq = 3", (forged_hash,))
     result = verify_file(str(db))
     assert not result.ok and result.first_bad_seq == 3
+
+
+def test_removed_row_re_sequenced_and_rehashed_is_caught_only_by_the_prev_hash_link(tmp_path):
+    """Row 2 deleted, row 3 renumbered to seq 2 and its row_hash recomputed. seq is contiguous,
+    every payload hash and row hash is valid; the one thing wrong is that row 2's prev_hash
+    names a row that no longer exists."""
+    db = tmp_path / "l.db"
+    build(db, [("call", {"n": i}) for i in range(3)])
+    with raw(db) as c:
+        ts, kind, sha, prev = c.execute(
+            "SELECT ts, kind, payload_sha256, prev_hash FROM ledger WHERE seq = 3"
+        ).fetchone()
+        c.execute("DELETE FROM ledger WHERE seq = 2")
+        c.execute(
+            "UPDATE ledger SET seq = 2, row_hash = ? WHERE seq = 3",
+            (row_hash(2, ts, kind, sha, prev),),
+        )
+    result = verify_file(str(db))
+    assert not result.ok and result.first_bad_seq == 2
+    assert "prev_hash" in (result.reason or "")
+
+
+def test_no_other_writer_can_take_the_write_lock_between_reading_the_tail_and_inserting(tmp_path):
+    """Behavioural, via the clock hook: it runs after append has read the tail and before it
+    inserts. A second connection trying to start its own write transaction at that moment
+    must be refused, otherwise it could read the same tail and fork the chain."""
+    db = str(tmp_path / "l.db")
+    with Ledger(db) as seed:
+        seed.append("call", {})
+    intruder = sqlite3.connect(db, timeout=0, isolation_level=None)
+    outcome: list[str] = []
+
+    def clock():
+        try:
+            intruder.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            outcome.append(str(exc))
+        else:
+            outcome.append("acquired")
+            intruder.execute("ROLLBACK")
+        return "t1"
+
+    with Ledger(db, clock=clock) as writer:
+        writer.append("call", {})
+    intruder.close()
+    assert outcome == ["database is locked"]
+    assert verify_file(db).ok

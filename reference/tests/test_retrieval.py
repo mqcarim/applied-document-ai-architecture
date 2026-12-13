@@ -123,3 +123,22 @@ def test_document_reachable_only_by_the_bm25_branch_is_returned():
     assert bm25_rank(query, corpus) == ["l1"]
     assert vector_rank(query, corpus) == []  # similarity diluted below the cutoff
     assert search(corpus, frozenset({"a"}), query) == ["l1"]
+
+
+def test_acl_needs_any_shared_group_not_all_of_the_document_groups():
+    shared = Document("shared", "invoice total", frozenset({"a", "b"}))
+    other = Document("other", "invoice total", frozenset({"c"}))
+    assert search([shared, other], frozenset({"a"}), "invoice total") == ["shared"]
+    assert search([shared, other], frozenset({"b", "c"}), "invoice total") == ["other", "shared"]
+
+
+def test_bm25_weights_a_rare_term_above_a_common_one():
+    corpus = [
+        Document("d1", "common filler", frozenset()),
+        Document("d2", "rare filler", frozenset()),
+        Document("d3", "common other", frozenset()),
+        Document("d4", "common third", frozenset()),
+    ]
+    # d1 and d2 match one query term each, with equal length and tf; only the document
+    # frequency of the matched term separates them (d1 sorts first on a tie).
+    assert bm25_rank("common rare", corpus)[0] == "d2"

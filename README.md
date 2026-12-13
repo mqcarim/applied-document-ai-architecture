@@ -5,9 +5,10 @@
 **Qasim Carim** · AI Solutions Architect & Applied AI Engineer · Johannesburg · [LinkedIn](https://www.linkedin.com/in/qasimcarim)
 
 How I design document-AI systems that cannot quietly approve the wrong thing: models read, code
-decides, every failure escalates to a person, and each design decision is settled on a fixed
-dataset before it ships. Two production systems, explained at architecture level, with the
-benchmarks behind them, their negative results, and a tested package of the core patterns.
+decides, every failure escalates to a person, and the main design decisions are settled on fixed
+datasets, with what was not measured named as such. Two systems I designed and built, one in
+internal use and one live at small scale, explained at architecture level with the benchmarks
+behind them, their negative results, and a tested package of the core patterns.
 
 ```mermaid
 flowchart LR
@@ -25,21 +26,22 @@ flowchart LR
 
 1. **A benchmark found a fail-open defect on its first run, after four months latent.** When the
    AI extraction returned nothing, documents were banded green from barcode fields alone and
-   auto-approved. Fixed the same day; a second code path with the same flaw was fixed three days
-   later.
+   auto-approved. Fixed the same day; a second code path with the same flaw was found two days later
+   and fixed the day after.
    Real-world impact could not be determined, and the write-up says so.
    [Case study](benchmarks/extraction-benchmark.md#case-study-the-fail-open-defect)
 2. **No honest submitter was accused: 0/20 false contradictions** on held-out synthetic packs
-   (95% CI 0–16%), pinned by a release gate run before each reading change. On 100 real decisions the gate's agreement with
-   people is kappa 0.0, because it checks evidence and they judged fit; the write-up explains why
+   (95% CI 0–16%), pinned by a release gate run before each reading change. Against 100 real decisions it abstained on 25, and on
+   the other 75 its agreement with people is kappa 0.0, because it checks evidence and they judged fit; the write-up explains why
    that is expected and what it cannot show. [Screening service](docs/agentic-screening-service.md#121-deterministic-decision-gate-vs-llm-judgment)
 3. **A multi-agent investigator was not shown to beat single-shot RAG** (62/100 vs 68/100,
    McNemar p = 0.31) and cost about 16× more, so it did not ship. The test could not rule out a
    small gain for the agent, and says so. [RAG vs agent](benchmarks/rag-vs-agent-test.md)
 
 **What you can run and check here:** [`reference/`](reference/), five of the safety patterns as
-a small package: 78 tests, strict type checks, and a mutation check in CI that breaks the code in
-17 ways and fails unless the tests catch every one. The evaluation method is reproducible end to
+a small package: 83 tests, strict type checks, and a mutation check in CI that applies 22
+hand-written breaks and fails unless the tests catch each one. Five of the 22 were added after an
+independent review found breaks the tests missed; the list is chosen by hand, not generated. The evaluation method is reproducible end to
 end in [grounded-qa-lab](https://github.com/mqcarim/grounded-qa-lab), a public lab with its own
 data, pre-registration and CI. The production results above rest on private evidence files; the
 numbers are aggregates from them, labelled synthetic or real.
@@ -48,8 +50,8 @@ numbers are aggregates from them, labelled synthetic or real.
 
 | | Document and workflow platform | Document screening service |
 |---|---|---|
-| What | On-premises appliance: capture, OCR, LLM extraction, permission-aware RAG, workflows; 16 containerised services on commodity CPU hardware | Checks whether a submission's documents support what was declared; fixed 12-node LangGraph pipeline, deterministic decision gate |
-| Status | Running in internal use; no end-customer deployments | Live since December 2026: 25 results written back so far, after a 100-submission dry-run replay with 0 errors |
+| What | On-premises appliance: capture, OCR, LLM extraction, permission-aware RAG, workflows; 14 containerised services in a standard install (16 with two optional profiles) on commodity CPU hardware | Checks whether a submission's documents support what was declared; fixed 12-node LangGraph pipeline, deterministic decision gate |
+| Status | Running in internal use; no end-customer deployments | Live as of December 2026: 25 results written back so far, after a 100-submission dry-run replay with 0 errors |
 | Role | Sole architect and developer | Sole architect and developer |
 | Write-up | [Platform](docs/sovereign-ai-platform.md) | [Screening service](docs/agentic-screening-service.md) |
 

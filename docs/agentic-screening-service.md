@@ -137,7 +137,7 @@ The Assessor writes advisory statements, each citing claim-matrix rows. Before a
 
 - **Different families.** The Assessor (gpt-oss) and the Verifier (Qwen) are deliberately from different model families, so they are less likely to share the same blind spots. A test enforces this, so a configuration change cannot quietly put the same family on both sides.
 - **The Verifier can only lower confidence.** It can never raise a recommendation.
-- **Ablation** on synthetic packs:
+- **Ablation** on 40 synthetic test packs:
   - 54 of 200 Assessor statements were removed.
   - 28 of those were rejected by the mechanical pre-check before any model call.
 
@@ -238,7 +238,7 @@ How documents should be read (cloud vision against OCR plus a text model, and lo
   - The gate checks whether documents support what was declared. It does not judge fit. Against 100 real decisions by people (50 accepted, 50 declined), it abstained on 25; on the other 75 every pack came out proceed or consider, so its agreement with the decisions is **kappa 0.0** (balanced accuracy 0.5). Counting abstentions as wrong gives kappa −0.22. A trivial baseline, the form's own score with a cut tuned on the same sample, reaches kappa 0.18.
   - That is the expected result, not a defect: the decisions turned on fit, quotas, distance and timing, none of which are in the documents. It also means the real data neither confirms nor refutes the gate's design; the synthetic packs with known truth are the evidence for it.
   - The LLM Assessor's advisory fit scores separated the same decisions with an AUC of **0.57** (95% CI 0.45–0.68; interval includes chance), on 98 submissions. So neither code nor model can predict the decisions from the documents, and the model gets no vote.
-  - The 3 investigate outcomes on accepted submissions are listed for a person to adjudicate; that has not been done.
+  - The 3 investigate outcomes are listed for a person to adjudicate; that has not been done.
 - **Cost.** Rules must be written and maintained, and nuance the rules don't capture goes to a person instead of being judged by a model.
 - **Revisit when.** An assessment model separates outcomes clearly on a held-out real sample.
 

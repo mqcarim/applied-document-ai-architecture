@@ -55,8 +55,8 @@ synthetic set, development and test splits together (80 packs, 40 of them honest
 because of time; that cut was recorded before its run. On that same subset, vision read 86.7% of
 identity answers, so the like-for-like gap is 4.5 points, not 5.5.
 
-The Wilson intervals treat each answer as independent. Identity answers come three to a document
-(200 documents), so they are clustered and the true intervals are wider; the verdicts below use
+The Wilson intervals treat each answer as independent. Identity answers come four to a document
+(150 documents), so they are clustered and the true intervals are wider; the verdicts below use
 the one-sided bounds and real-pack bootstrap intervals from the full report.
 
 | Stack | Identity documents | Qualifications | Supporting documents | Honest packs wrongly flagged |

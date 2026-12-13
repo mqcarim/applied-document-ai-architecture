@@ -1,6 +1,6 @@
 # Platform architecture
 
-Services and data flow of the sovereign AI document and workflow platform, a CPU-only appliance whose Compose stack defines 16 containerised services. Write-up: [sovereign-ai-platform.md](../docs/sovereign-ai-platform.md).
+Services and data flow of the sovereign AI document and workflow platform, a CPU-only appliance whose Compose stack defines 16 containerised services (two behind optional profiles, so a standard install runs 14). Write-up: [sovereign-ai-platform.md](../docs/sovereign-ai-platform.md).
 
 ```mermaid
 flowchart TD

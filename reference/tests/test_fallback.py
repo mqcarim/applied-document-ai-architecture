@@ -102,3 +102,10 @@ def test_a_bad_answer_does_not_trigger_fallback():
 def test_a_programming_error_is_not_swallowed():
     with pytest.raises(KeyError):
         call_with_fallback([raising(KeyError("bug")), lambda _r: Ok("x")], "req")
+
+
+def test_raised_connection_error_is_a_provider_error_and_falls_back():
+    result = call_with_fallback([raising(ConnectionError("reset")), lambda _r: Ok("ok")], "req")
+    assert result.outcome == Ok("ok") and result.tried == 2
+    only = call_with_fallback([raising(ConnectionError("reset"))], "req")
+    assert only.outcome == ProviderError("ConnectionError")

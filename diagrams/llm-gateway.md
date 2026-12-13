@@ -1,13 +1,13 @@
 # LLM gateway
 
-The middleware chain every model call passes through, and when fallback is allowed. Write-up: [sovereign-ai-platform.md §7](../docs/sovereign-ai-platform.md#7-the-llm-gateway).
+The middleware chain that every gateway call passes through, and when fallback is allowed. Write-up: [sovereign-ai-platform.md §7](../docs/sovereign-ai-platform.md#7-the-llm-gateway).
 
 ```mermaid
-flowchart LR
+flowchart TD
     CALLER["Caller<br/>workflow step · agent<br/>capture · embeddings"] --> LOOP{"Next configured<br/>endpoint"}
 
     subgraph CHAIN["Per endpoint: middleware chain (Microsoft.Extensions.AI), outermost first"]
-        direction LR
+        direction TB
         KS["1 Kill switch"] --> SOV["2 Sovereignty gate<br/>declared tier vs<br/>endpoint egress"]
         SOV --> CR["3 Credits<br/>reserve, then settle"]
         CR --> PROV["4 Provenance<br/>call ledger"]

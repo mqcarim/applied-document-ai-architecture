@@ -4,7 +4,15 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from docai_patterns.retrieval import Document, bm25_rank, rrf, search, vector_rank
+from docai_patterns.retrieval import (
+    Document,
+    bm25_rank,
+    embed,
+    rrf,
+    rrf_scores,
+    search,
+    vector_rank,
+)
 
 GROUPS = ["a", "b", "c", "d"]
 WORDS = ["invoice", "delivery", "claim", "note", "total", "signed", "late", "paid"]
@@ -31,8 +39,22 @@ def test_rrf_hand_example():
 
 
 def test_rrf_scores_match_formula():
-    # b is rank 2 then rank 1: 1/62 + 1/61 beats a rank 1 only: 1/61
+    # Literal 60 on purpose: the test must not follow the module constant.
+    scores = rrf_scores([["a", "b", "c"], ["b", "a"], ["c"]])
+    assert scores["a"] == pytest.approx(1 / 61 + 1 / 62)
+    assert scores["b"] == pytest.approx(1 / 62 + 1 / 61)
+    assert scores["c"] == pytest.approx(1 / 63 + 1 / 61)
+    assert set(scores) == {"a", "b", "c"}
     assert rrf([["a", "b"], ["b"]]) == ["b", "a"]
+
+
+def test_rrf_k_changes_the_fused_order():
+    # a is rank 1 in one list; b is rank 4 in two lists.
+    lists = [["a", "p", "q", "b"], ["r", "s", "t", "b"]]
+    default = rrf(lists)
+    assert default.index("b") < default.index("a")  # 2/64 beats 1/61 at k=60
+    small_k = rrf(lists, k=1)
+    assert small_k.index("a") < small_k.index("b")  # 1/2 beats 2/5 at k=1
 
 
 def test_empty_branch_still_yields_other_branch():
@@ -71,3 +93,33 @@ def test_no_forbidden_document_and_forbidden_docs_cannot_shift_ranks(corpus, cal
     assert set(result) <= permitted_ids
     # Ranking over the permitted subset alone is identical: forbidden docs have no influence.
     assert result == search(permitted, caller, query, limit=100)
+
+
+def _collision_pair():
+    """Two different words that hash to the same toy-embedding bucket."""
+    seen: dict[tuple[float, ...], str] = {}
+    for i in range(500):
+        word = f"w{i}"
+        key = tuple(embed(word))
+        if key in seen:
+            return seen[key], word
+        seen[key] = word
+    raise AssertionError("no collision found")
+
+
+def test_document_reachable_only_by_the_vector_branch_is_returned():
+    query_word, doc_word = _collision_pair()
+    corpus = [Document("v1", doc_word, frozenset({"a"}))]
+    assert bm25_rank(query_word, corpus) == []  # no lexical overlap
+    assert vector_rank(query_word, corpus) == ["v1"]
+    assert search(corpus, frozenset({"a"}), query_word) == ["v1"]
+
+
+def test_document_reachable_only_by_the_bm25_branch_is_returned():
+    term = "invoice"
+    fillers = [f"f{i}" for i in range(400) if embed(f"f{i}") != embed(term)]
+    query = " ".join([term, *fillers])
+    corpus = [Document("l1", term, frozenset({"a"}))]
+    assert bm25_rank(query, corpus) == ["l1"]
+    assert vector_rank(query, corpus) == []  # similarity diluted below the cutoff
+    assert search(corpus, frozenset({"a"}), query) == ["l1"]

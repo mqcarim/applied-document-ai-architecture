@@ -1,5 +1,6 @@
 """Tests for the hash-chained ledger (all data synthetic)."""
 
+import json
 import sqlite3
 import tempfile
 from contextlib import contextmanager
@@ -9,7 +10,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from docai_patterns.ledger import GENESIS, Ledger, main
+from docai_patterns.ledger import GENESIS, Ledger, LedgerError, main, row_hash, verify_file
 
 events = st.lists(
     st.tuples(
@@ -41,15 +42,145 @@ def raw(path: Path):
 def test_intact_chain_verifies(tmp_path):
     db = tmp_path / "l.db"
     build(db, [("call", {"n": 1}), ("decision", {"n": 2}), ("write", {})])
-    with Ledger(str(db)) as ledger:
-        result = ledger.verify()
+    result = verify_file(str(db))
     assert result.ok and result.checked == 3 and result.first_bad_seq is None
 
 
-def test_empty_ledger_verifies_and_head_is_genesis(tmp_path):
-    with Ledger(str(tmp_path / "e.db")) as ledger:
-        assert ledger.verify().ok
+def test_empty_ledger_is_reported_as_empty_and_not_ok(tmp_path):
+    db = tmp_path / "e.db"
+    with Ledger(str(db)) as ledger:
         assert ledger.head() == GENESIS
+    result = verify_file(str(db))
+    assert result.empty and not result.ok and result.checked == 0
+    assert result.reason == "EMPTY: 0 rows"
+    assert verify_file(str(db), allow_empty=True).ok
+
+
+def test_verify_never_creates_a_file(tmp_path):
+    missing = tmp_path / "nope.db"
+    with pytest.raises(LedgerError, match="not found"):
+        verify_file(str(missing))
+    assert not missing.exists()
+
+
+def test_verify_never_creates_a_table(tmp_path):
+    db = tmp_path / "other.db"
+    sqlite3.connect(db).close()
+    before = db.read_bytes()
+    with pytest.raises(LedgerError, match="no ledger table"):
+        verify_file(str(db))
+    assert db.read_bytes() == before
+
+
+def test_verify_opens_read_only(tmp_path):
+    db = tmp_path / "l.db"
+    build(db, [("call", {"n": 1})])
+    before = db.read_bytes()
+    assert verify_file(str(db)).ok
+    assert db.read_bytes() == before
+
+
+def test_cli_missing_file_and_missing_table_exit_nonzero(tmp_path, capsys):
+    assert main(["verify", str(tmp_path / "nope.db")]) == 2
+    assert "not found" in capsys.readouterr().out
+    plain = tmp_path / "plain.db"
+    sqlite3.connect(plain).close()
+    assert main(["verify", str(plain)]) == 2
+    assert "no ledger table" in capsys.readouterr().out
+
+
+def test_cli_empty_ledger_fails_unless_allowed(tmp_path, capsys):
+    db = tmp_path / "e.db"
+    Ledger(str(db)).close()
+    assert main(["verify", str(db)]) == 1
+    assert "EMPTY: 0 rows" in capsys.readouterr().out
+    assert main(["verify", str(db), "--allow-empty"]) == 0
+    assert "EMPTY: 0 rows" in capsys.readouterr().out
+
+
+def test_two_connections_appending_interleaved_keep_one_contiguous_chain(tmp_path):
+    db = str(tmp_path / "l.db")
+    tick = iter(range(10_000))
+    clock = lambda: f"t{next(tick)}"  # noqa: E731
+    with Ledger(db, clock=clock) as one, Ledger(db, clock=clock) as two:
+        for i in range(3):
+            one.append("call", {"w": 1, "i": i})
+            two.append("call", {"w": 2, "i": i})
+    with raw(Path(db)) as c:
+        seqs = [r[0] for r in c.execute("SELECT seq FROM ledger ORDER BY seq")]
+    assert seqs == [1, 2, 3, 4, 5, 6]
+    result = verify_file(db)
+    assert result.ok and result.checked == 6
+
+
+def test_a_writer_cannot_read_the_tail_then_lose_it_to_another_writer(tmp_path):
+    """The read of the last row and the insert happen in one write transaction."""
+    db = str(tmp_path / "l.db")
+    other = Ledger(db, timeout=0.05)
+    fired = []
+
+    def clock():  # runs while the first writer holds its transaction
+        if not fired:
+            fired.append(1)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.append("intruder", {})
+        return "t0"
+
+    with Ledger(db, clock=clock) as first:
+        first.append("call", {})
+    other.close()
+    assert fired and verify_file(db).ok
+
+
+def test_seq_cannot_be_duplicated(tmp_path):
+    db = tmp_path / "l.db"
+    build(db, [("call", {"n": 1})])
+    with pytest.raises(sqlite3.IntegrityError), raw(db) as c:
+        c.execute(
+            "INSERT INTO ledger VALUES (1, 't', 'k', '{}', ?, ?, ?)", ("a" * 64, "b" * 64, "c" * 64)
+        )
+
+
+def test_row_hash_is_the_documented_encoding_and_covers_every_field():
+    import hashlib
+
+    args = (7, "t7", "call", "a" * 64, "b" * 64)
+    expected = hashlib.sha256(json.dumps(list(args), separators=(",", ":")).encode()).hexdigest()
+    assert row_hash(*args) == expected
+    for i, other in enumerate([8, "t8", "kind", "c" * 64, "d" * 64]):
+        changed = (*args[:i], other, *args[i + 1 :])
+        assert row_hash(*changed) != row_hash(*args), f"field {i} not covered"
+
+
+def test_stored_row_hash_covers_seq(tmp_path):
+    db = tmp_path / "l.db"
+    build(db, [("call", {"n": 1})])
+    with raw(db) as c:
+        ts, kind, sha, prev, stored = c.execute(
+            "SELECT ts, kind, payload_sha256, prev_hash, row_hash FROM ledger"
+        ).fetchone()
+    assert stored == row_hash(1, ts, kind, sha, prev)
+    assert stored != row_hash(2, ts, kind, sha, prev)
+
+
+def test_deleted_row_with_relinked_hashes_is_caught_by_the_sequence_check(tmp_path):
+    """Row 2 removed and row 3 rewritten (prev_hash and row_hash recomputed) so that the hash
+    chain is internally consistent. Only the gap in seq (1, 3) reveals the deletion."""
+    db = tmp_path / "l.db"
+    build(db, [("call", {"n": i}) for i in range(3)])
+    with raw(db) as c:
+        first_hash = c.execute("SELECT row_hash FROM ledger WHERE seq = 1").fetchone()[0]
+        ts, kind, sha = c.execute(
+            "SELECT ts, kind, payload_sha256 FROM ledger WHERE seq = 3"
+        ).fetchone()
+        c.execute("DELETE FROM ledger WHERE seq = 2")
+        c.execute(
+            "UPDATE ledger SET prev_hash = ?, row_hash = ? WHERE seq = 3",
+            (first_hash, row_hash(3, ts, kind, sha, first_hash)),
+        )
+    result = verify_file(str(db))
+    assert not result.ok and result.first_bad_seq == 2
+    assert "sequence" in (result.reason or "")
 
 
 def test_first_row_chains_from_genesis(tmp_path):
@@ -64,8 +195,7 @@ def test_payload_tamper_detected(tmp_path):
     build(db, [("call", {"n": 1}), ("call", {"n": 2}), ("call", {"n": 3})])
     with raw(db) as c:
         c.execute("UPDATE ledger SET payload_json='{\"n\":99}' WHERE seq=2")
-    with Ledger(str(db)) as ledger:
-        result = ledger.verify()
+    result = verify_file(str(db))
     assert not result.ok and result.first_bad_seq == 2
 
 
@@ -74,16 +204,14 @@ def test_deleted_row_detected(tmp_path):
     build(db, [("call", {"n": i}) for i in range(4)])
     with raw(db) as c:
         c.execute("DELETE FROM ledger WHERE seq=2")
-    with Ledger(str(db)) as ledger:
-        assert ledger.verify().first_bad_seq == 2
+    assert verify_file(str(db)).first_bad_seq == 2
 
 
 def test_reordered_rows_detected(tmp_path):
     db = tmp_path / "l.db"
     build(db, [("call", {"n": i}) for i in range(4)])
     swap_rows(db, 2, 3)
-    with Ledger(str(db)) as ledger:
-        assert ledger.verify().first_bad_seq == 2
+    assert verify_file(str(db)).first_bad_seq == 2
 
 
 @pytest.mark.parametrize(
@@ -95,8 +223,7 @@ def test_editing_any_single_field_is_detected(tmp_path, column, value):
     build(db, [("call", {"n": i}) for i in range(3)])
     with raw(db) as c:
         c.execute(f"UPDATE ledger SET {column}=? WHERE seq=2", (value,))
-    with Ledger(str(db)) as ledger:
-        assert ledger.verify().first_bad_seq == 2
+    assert verify_file(str(db)).first_bad_seq == 2
 
 
 def test_edited_hash_detected(tmp_path):
@@ -104,8 +231,7 @@ def test_edited_hash_detected(tmp_path):
     build(db, [("call", {"n": i}) for i in range(3)])
     with raw(db) as c:
         c.execute("UPDATE ledger SET row_hash=? WHERE seq=1", ("f" * 64,))
-    with Ledger(str(db)) as ledger:
-        assert ledger.verify().first_bad_seq == 1
+    assert verify_file(str(db)).first_bad_seq == 1
 
 
 def test_tail_truncation_is_not_detected_without_an_anchor(tmp_path):
@@ -116,8 +242,8 @@ def test_tail_truncation_is_not_detected_without_an_anchor(tmp_path):
         anchored = ledger.head()
     with raw(db) as c:
         c.execute("DELETE FROM ledger WHERE seq=3")
+    assert verify_file(str(db)).ok
     with Ledger(str(db)) as ledger:
-        assert ledger.verify().ok
         assert ledger.head() != anchored  # only an external anchor reveals it
 
 
@@ -125,10 +251,11 @@ def swap_rows(db: Path, a: int, b: int) -> None:
     with raw(db) as c:
         ra = c.execute("SELECT * FROM ledger WHERE rowid=?", (a,)).fetchone()
         rb = c.execute("SELECT * FROM ledger WHERE rowid=?", (b,)).fetchone()
-        sql = "UPDATE ledger SET seq=?,ts=?,kind=?,payload_json=?,payload_sha256=?,"
+        # seq is the primary key, so swap everything except it
+        sql = "UPDATE ledger SET ts=?,kind=?,payload_json=?,payload_sha256=?,"
         sql += "prev_hash=?,row_hash=? WHERE rowid=?"
-        c.execute(sql, (*rb, a))
-        c.execute(sql, (*ra, b))
+        c.execute(sql, (*rb[1:], a))
+        c.execute(sql, (*ra[1:], b))
 
 
 @settings(max_examples=60, deadline=None)
@@ -152,8 +279,7 @@ def test_any_single_mutation_is_detected_at_or_before_the_row(items, data):
                 c.execute("DELETE FROM ledger WHERE seq=?", (target,))
         else:
             swap_rows(db, target, target + 1)
-        with Ledger(str(db)) as ledger:
-            result = ledger.verify()
+        result = verify_file(str(db))
     assert not result.ok
     assert result.first_bad_seq is not None and result.first_bad_seq <= target
 
@@ -194,6 +320,5 @@ def test_forged_row_relinked_into_the_chain_is_detected(tmp_path):
             (forged, forged_sha, forged_hash),
         )
         c.execute("UPDATE ledger SET prev_hash = ? WHERE seq = 3", (forged_hash,))
-    with Ledger(str(db)) as ledger:
-        result = ledger.verify()
+    result = verify_file(str(db))
     assert not result.ok and result.first_bad_seq == 3

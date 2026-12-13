@@ -68,12 +68,18 @@ def vector_rank(query: str, docs: Sequence[Document], min_sim: float = 0.1) -> l
     return sorted((i for i, s in sims.items() if s >= min_sim), key=lambda i: (-sims[i], i))
 
 
-def rrf(rankings: Iterable[Sequence[str]], k: int = RRF_K) -> list[str]:
-    """Reciprocal rank fusion; ties broken by doc id for determinism."""
+def rrf_scores(rankings: Iterable[Sequence[str]], k: int = RRF_K) -> dict[str, float]:
+    """Sum of 1 / (k + rank) over every ranking a document appears in (rank starts at 1)."""
     scores: dict[str, float] = {}
     for ranking in rankings:
         for rank, doc_id in enumerate(ranking, start=1):
             scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)
+    return scores
+
+
+def rrf(rankings: Iterable[Sequence[str]], k: int = RRF_K) -> list[str]:
+    """Reciprocal rank fusion; ties broken by doc id for determinism."""
+    scores = rrf_scores(rankings, k)
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 

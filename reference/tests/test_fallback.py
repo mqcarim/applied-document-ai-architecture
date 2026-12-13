@@ -1,5 +1,6 @@
 """Tests for narrow provider fallback (all data synthetic)."""
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -67,3 +68,37 @@ def test_tried_is_one_plus_leading_provider_errors(sequence):
     assert result.outcome == last
     if isinstance(last, Refusal | PolicyBlock):
         assert calls[-1] == result.tried - 1  # nothing was called after it
+
+
+def raising(exc):
+    def provider(_request):
+        raise exc
+
+    return provider
+
+
+def test_raised_timeout_is_a_provider_error_and_falls_back():
+    calls = []
+
+    def second(_request):
+        calls.append("second")
+        return Ok("recovered")
+
+    result = call_with_fallback([raising(TimeoutError("slow")), second], "req")
+    assert result.outcome == Ok("recovered") and result.tried == 2 and calls == ["second"]
+
+
+def test_timeout_on_every_provider_returns_a_provider_error_naming_the_type():
+    result = call_with_fallback([raising(TimeoutError()), raising(TimeoutError())], "req")
+    assert result.outcome == ProviderError("TimeoutError") and result.tried == 2
+
+
+def test_a_bad_answer_does_not_trigger_fallback():
+    providers, calls = scripted([Ok(""), Ok("better")])
+    result = call_with_fallback(providers, "req")
+    assert result.outcome == Ok("") and calls == [0]
+
+
+def test_a_programming_error_is_not_swallowed():
+    with pytest.raises(KeyError):
+        call_with_fallback([raising(KeyError("bug")), lambda _r: Ok("x")], "req")

@@ -5,6 +5,7 @@ from hypothesis import strategies as st
 
 from docai_patterns.banding import (
     Band,
+    assess_extraction,
     band_extraction,
     band_for,
     document_band,
@@ -38,6 +39,53 @@ def test_exception_becomes_failure_flag_not_empty_list():
     assert band_extraction(result) is Band.RED
 
 
+def test_the_failure_reason_is_recorded_not_swallowed():
+    def boom():
+        raise TimeoutError("provider withdrew the model")
+
+    result = extract_or_fail(boom)
+    assert result.failure_reason == "extractor raised TimeoutError"
+    assessed = assess_extraction(result)
+    assert assessed.band is Band.RED
+    assert "extractor raised TimeoutError" in assessed.reasons
+
+
+def test_empty_ai_field_beside_green_barcode_fields_needs_review():
+    """The documented failure: barcode fields read fine, the AI-read field came back empty."""
+    result = extract_or_fail(lambda: {"barcode_id": 1.0, "barcode_site": 1.0, "ai_name": None})
+    required = frozenset({"barcode_id", "barcode_site", "ai_name"})
+    assessed = assess_extraction(result, required_fields=required)
+    assert assessed.band is Band.AMBER
+    assert "required field empty: ai_name" in assessed.reasons
+    # With no declared requirements the same read looks clean: the set is what makes it safe.
+    assert assess_extraction(result).band is Band.GREEN
+
+
+def test_absent_required_field_is_the_same_as_an_empty_one():
+    result = extract_or_fail(lambda: {"barcode_id": 1.0})
+    assessed = assess_extraction(result, required_fields=frozenset({"barcode_id", "ai_name"}))
+    assert assessed.band is Band.AMBER
+    assert assessed.reasons == ("required field empty: ai_name",)
+
+
+def test_all_required_fields_present_stays_green_with_no_reasons():
+    result = extract_or_fail(lambda: {"a": 1.0, "b": 0.95})
+    assessed = assess_extraction(result, required_fields=frozenset({"a", "b"}))
+    assert assessed.band is Band.GREEN and assessed.reasons == ()
+
+
+def test_explicit_floors_are_recorded_as_reasons():
+    result = extract_or_fail(lambda: {"a": 1.0})
+    assessed = assess_extraction(result, incomplete=True, truncated_list=True)
+    assert assessed.band is Band.AMBER
+    assert set(assessed.reasons) == {"marked incomplete", "list truncated"}
+
+
+def test_no_fields_at_all_is_red_with_a_reason():
+    assessed = assess_extraction(extract_or_fail(dict))
+    assert assessed.band is Band.RED and "no fields extracted" in assessed.reasons
+
+
 def test_failed_extraction_is_red_even_with_reliable_fields():
     assert document_band([Band.GREEN, Band.GREEN], extraction_failed=True) is Band.RED
 
@@ -53,9 +101,10 @@ def test_healthy_extraction_is_green():
     assert band_extraction(ok) is Band.GREEN
 
 
-@given(base=st.lists(bands, min_size=1), extra=bands)
-def test_adding_a_field_never_lowers_a_nonempty_band(base, extra):
-    assert document_band(base + [extra]) >= document_band(base)
+@given(st.lists(st.floats(0, 1), min_size=1, max_size=8))
+def test_document_band_is_the_band_of_the_lowest_field_score(scores):
+    """Documented rule: the document is only as reliable as its least reliable field."""
+    assert document_band(band_for(s) for s in scores) is band_for(min(scores))
 
 
 @given(

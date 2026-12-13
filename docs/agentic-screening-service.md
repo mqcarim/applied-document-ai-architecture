@@ -1,6 +1,6 @@
 # Agentic document screening service
 
-*Multi-agent system. Status: live (December 2026). This document covers architecture only; there is no source code in this repository.*
+*Multi-agent system. Status: live (December 2026), with 25 results written back so far. This document covers architecture only; there is no source code in this repository.*
 
 ## Contents
 1. [Problem and design stance](#1-problem-and-design-stance)
@@ -34,24 +34,24 @@ The design rests on four rules:
 
 → Diagram: [screening-pipeline.md](../diagrams/screening-pipeline.md)
 
-**In what sense it is agentic.** It is agentic through role separation. Four model-backed agents (Reader, Guard classifier, Assessor and Verifier) each have one job and a typed contract. They are orchestrated by a fixed graph, not by a model choosing its next step. The only agent that loops over a tool, an analytics agent that turns natural-language questions into read-only SQL, sits outside the graph.
+**In what sense it is agentic.** It is agentic through role separation. Inside the graph, four model-backed agents (Reader, Guard classifier, Assessor and Verifier) each have one job and a typed contract. They are orchestrated by a fixed graph, not by a model choosing its next step. Two more agents sit outside the graph: an analytics agent that turns natural-language questions into read-only SQL (the only one that loops over a tool), and a matcher that scores a submission against open requests from the evidence already gathered, on the same de-identified payload as the Assessor.
 
 The pipeline is a **linear LangGraph `StateGraph`** with one typed state object (a Pydantic model), checkpointed to SQLite after every node:
 
 | # | Node | What it does | Model? |
 |---|---|---|---|
-| 1 | `intake` | Validates the submission and opens a run | — |
-| 2 | `fetch` | Pulls form fields and attachments from the system of record (read-only) | — |
-| 3 | `checks` | Runs deterministic form checks: ID checksum and decoded fields, age, dates, recomputed form score, missing attachments | — |
-| 4 | `prior` | Compares the submission with earlier ones from the same person | — |
-| 5 | `read` | Vision **Reader**: classifies each document, extracts fields with confidence and location, transcribes it and rates legibility | Vision LLM |
-| 6 | `guard` | Three-tier hidden-text and prompt-injection screen | Classifier (tier 3 only) |
-| 7 | `claim_matrix` | Turns each declared claim into a verdict, with its evidence | — |
-| 8 | `assess` | **Assessor**: advisory scores on a de-identified payload | LLM |
-| 9 | `verify` | **Verifier**: a model from a different family checks the Assessor's statements | LLM |
-| 10 | `policy` | Deterministic decision gate | — |
-| 11 | `report` | Templated, neutral summary with reasons | — |
-| 12 | `write_back` | Guarded write of results to the system of record | — |
+| 1 | Intake | Validates the submission and opens a run | — |
+| 2 | Fetch | Pulls form fields and attachments from the system of record (read-only) | — |
+| 3 | Form checks | Runs deterministic form checks: ID checksum and decoded fields, age, dates, recomputed form score, missing attachments | — |
+| 4 | History | Compares the submission with earlier ones from the same person | — |
+| 5 | Read | Vision **Reader**: classifies each document, extracts fields with confidence and location, transcribes it and rates legibility | Vision LLM |
+| 6 | Guard | Three-tier hidden-text and prompt-injection screen | Classifier (tier 3 only) |
+| 7 | Claim matrix | Turns each declared claim into a verdict, with its evidence | — |
+| 8 | Assess | **Assessor**: advisory scores on a de-identified payload | LLM |
+| 9 | Verify | **Verifier**: a model from a different family checks the Assessor's statements | LLM |
+| 10 | Decide | Deterministic decision gate | — |
+| 11 | Report | Templated, neutral summary with reasons | — |
+| 12 | Write back | Guarded write of results to the system of record | — |
 
 **Fail closed at every node.** Each node is wrapped by the same guard:
 
@@ -78,7 +78,7 @@ A failure anywhere ends the run with a visible error status for a person. It nev
 | Agent | Model | Role |
 |---|---|---|
 | **Reader** | Qwen3 vision model (Groq) | Classify, extract, transcribe, rate legibility. Reads the identity number three ways: full page, half scale and a cropped band |
-| **Guard** | Llama Prompt Guard 2 (Groq) | Classifies Reader transcripts for injected instructions; threshold 0.9 |
+| **Guard** | A small open prompt-injection classifier (Groq) | Classifies Reader transcripts for injected instructions |
 | **Assessor** | gpt-oss-120b (Groq) | Advisory scores on five dimensions; sees no identity data |
 | **Verifier** | Qwen3 (Groq), a different family from the Assessor | Accepts or rejects each Assessor statement against the evidence |
 
@@ -93,9 +93,9 @@ A submitted document can try to talk to the model, for example with white text t
 
 | Tier | Method | Detects | Severity |
 |---|---|---|---|
-| 1. Code | Render analysis of PDF and word-processor files | White-on-white text, text under 2 pt, text placed off the page, zero-width characters, hidden runs in word-processor files | **Block**; weak hits, such as very short invisible text, are warn |
-| 2. Pattern | Anchored regular expressions | Instruction phrases aimed at a model | Warn |
-| 3. Classifier | Prompt Guard 2 on Reader transcripts | Injection attempts expressed in natural language | Warn |
+| 1. Code | Render analysis of PDF and word-processor files | Text a person cannot see: no visible contrast, too small to read, outside the page, or invisible characters | **Block** for strong hits; weak hits are warn |
+| 2. Pattern | Regular expressions | Instruction phrases aimed at a model | Warn |
+| 3. Classifier | An injection classifier on Reader transcripts | Injection attempts expressed in natural language | Warn |
 
 - **Block.** Quarantines the affected section, zeroes its confidence so it cannot become evidence, and sends the case to *investigate*.
 - **Warn.** Lowers the recommendation to *consider*, and a person looks.
@@ -160,6 +160,7 @@ return PROCEED
 - **Evidence score** = 100 × supported ÷ (supported + contradicted), over material claims.
 - **Confidence** (high, medium or low) comes from how many material claims could not be checked. The Verifier can only lower it.
 - **The Assessor's scores are never read by the gate.** On real data they barely beat chance (see [trade-off 12.1](#121-deterministic-decision-gate-vs-llm-judgment)).
+- **What the gate does not do: judge fit.** It checks evidence. On real submissions it agrees with the decisions people made no better than chance, by design ([12.1](#121-deterministic-decision-gate-vs-llm-judgment)).
 - **Output.** A templated summary in neutral wording. Phrasing that sounds like an accusation is filtered out in code.
 
 ## 8. Structured outputs with repair retry
@@ -211,13 +212,14 @@ Every model call, decision, write and analytics query is appended to a ledger in
 
 | Measure | Result | Data |
 |---|---|---|
-| Identity number, first read exact | **71 / 75** | Held-out synthetic identity documents, several capture conditions |
+| Identity number, first read exact | **71 / 75**; 4 / 75 confidently wrong (low light or certified copies), none of which became evidence (0 / 75 verified wrong) | Held-out synthetic identity documents, several capture conditions |
 | Date of birth, first read exact | **75 / 75** | Same |
 | False contradictions on honest packs | **0 / 20** (95% CI 0.0–16.1%) | Held-out synthetic test packs |
 | False *investigate* outcomes on honest packs | **0 / 20** | Same |
 | Planted discrepancies contradicted | **15 / 20**; the 5 not contradicted were missing-document cases, which are "could not check" by design. **0 / 20** were wrongly marked supported | Held-out synthetic dishonest packs |
 | Replay over real historical submissions (dry run) | **100 / 100** completed, **0** errors | Real; completion only, no accuracy claim |
 | Live batch | **25** written back; total model cost **R1.74** | Real |
+| Agreement with 100 people's decisions (50 accepted, 50 declined) | 25 abstained (22 needs review, 3 investigate); on the 75 answered, kappa **0.0**: every answered pack was proceed or consider | Real; agreement with decisions, not accuracy ([12.1](#121-deterministic-decision-gate-vs-llm-judgment)) |
 | Audit chain | Intact across **17,964 events** | Ledger verify |
 
 How documents should be read (cloud vision against OCR plus a text model, and local options) was settled by a separate study: [reading-path-study.md](../benchmarks/reading-path-study.md). What is checked before a change ships: [release-gate.md](../benchmarks/release-gate.md).
@@ -231,8 +233,12 @@ How documents should be read (cloud vision against OCR plus a text model, and lo
 - **Alternatives considered.** Let the Assessor's scores drive or weight the recommendation.
 - **Why.**
   - A recommendation that can affect a person has to be explainable, repeatable and neutral.
-  - The data agreed: on 98 real submissions, the Assessor's scores separated outcomes with an AUC of only **0.57** (95% CI 0.45–0.68), barely above chance.
   - Code also means no model output can choose the outcome, which takes the main target away from prompt injection.
+- **What the real data says, and what it cannot say.**
+  - The gate checks whether documents support what was declared. It does not judge fit. Against 100 real decisions by people (50 accepted, 50 declined), it abstained on 25; on the other 75 every pack came out proceed or consider, so its agreement with the decisions is **kappa 0.0** (balanced accuracy 0.5). Counting abstentions as wrong gives kappa −0.22. A trivial baseline, the form's own score with a cut tuned on the same sample, reaches kappa 0.18.
+  - That is the expected result, not a defect: the decisions turned on fit, quotas, distance and timing, none of which are in the documents. It also means the real data neither confirms nor refutes the gate's design; the synthetic packs with known truth are the evidence for it.
+  - The LLM Assessor's advisory fit scores separated the same decisions with an AUC of **0.57** (95% CI 0.45–0.68; interval includes chance), on 98 submissions. So neither code nor model can predict the decisions from the documents, and the model gets no vote.
+  - The 3 investigate outcomes on accepted submissions are listed for a person to adjudicate; that has not been done.
 - **Cost.** Rules must be written and maintained, and nuance the rules don't capture goes to a person instead of being judged by a model.
 - **Revisit when.** An assessment model separates outcomes clearly on a held-out real sample.
 
@@ -240,7 +246,8 @@ How documents should be read (cloud vision against OCR plus a text model, and lo
 - **Decision.** Contradicting a claim requires a legible document and, for identity numbers, three concordant checksum-valid reads.
 - **Alternatives considered.** Contradict on a single confident read, which raises recall.
 - **Why.** A false accusation against an honest submitter is the worst error this system can make. A missed discrepancy is caught later by a person.
-- **Cost.** **0/20** false contradictions on honest synthetic packs, at the price of contradicting **15/20** planted discrepancies rather than all of them. The gate pins the zero ([release gate](../benchmarks/release-gate.md)).
+- **Result.** **0/20** false contradictions on honest synthetic packs; **15/20** planted discrepancies contradicted. The 5 not contradicted were missing-document cases, which are "could not check" by design, so on this set the gating rules cost no recall. The release gate pins the zero ([release gate](../benchmarks/release-gate.md)).
+- **Cost: not yet measured.** The error the three-read rule exists for, a wrong but checksum-valid number read the same way twice, did not occur in the synthetic set, and there is no single-read ablation. Its protective value and its recall cost are both unmeasured.
 - **Revisit when.** Larger synthetic sets show the gating is stricter than it needs to be.
 
 ### 12.3 Cloud vision vs local OCR plus a text model
@@ -269,7 +276,7 @@ How documents should be read (cloud vision against OCR plus a text model, and lo
 | **The Reader and Verifier share a model family** | The Verifier checks the Assessor, not the Reader. A Reader misread is limited by OCR grounding and the three-read rule, not by the Verifier |
 | **The Assessor is weak (AUC 0.57)** | That is why it is advisory. It should not be presented as separating good submissions from bad |
 | **Synthetic test sets are small** | 0/20 has a 95% upper bound of 16.1%. The gate shows no regression against the baseline, not a low absolute rate |
-| **Real-data results are completion and agreement figures, not accuracy** | Real submissions have no ground truth, so the replay proves the pipeline runs, not that it is right |
+| **Real-data results are completion and agreement figures, not accuracy** | Real submissions have no ground truth. The replay proves the pipeline runs; agreement with people's decisions is kappa 0.0 because they judge fit and the gate does not ([12.1](#121-deterministic-decision-gate-vs-llm-judgment)) |
 | **The release gate is run by hand** | CI runs the offline test suite; the gate is a script run before a reader change ships, not yet a CI step |
 | **No signature or expiry-date validation** | Out of scope today; the checks cover identity, presence, dates and consistency only |
 | **No automatic cross-provider failover** | A provider outage fails runs closed, with an error status, until the provider recovers |

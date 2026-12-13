@@ -1,9 +1,11 @@
 """Tests for the deterministic decision gate (all data synthetic; Luhn is a stand-in)."""
 
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from docai_patterns.decision_gate import (
+    CONFIDENCE_FLOOR,
+    LEGIBILITY_FLOOR,
     Claim,
     Evidence,
     Outcome,
@@ -98,8 +100,7 @@ def test_conflicting_legible_evidence_is_unverifiable():
     identity=st.booleans(),
 )
 def test_illegible_or_low_confidence_evidence_never_contradicts(conf, leg, values, identity):
-    if conf >= 0.8 and leg >= 0.7:
-        return  # only the below-floor region is under test
+    assume(conf < CONFIDENCE_FLOOR or leg < LEGIBILITY_FLOOR)  # below-floor region only
     claim = Claim("c", ID_A if identity else "v", tuple(ev(v, conf, leg) for v in values), identity)
     assert claim_status(claim) is Status.UNVERIFIABLE
 
@@ -118,19 +119,97 @@ claim_st = st.builds(
 
 
 @given(
-    claims=st.lists(claim_st, max_size=6, unique_by=lambda c: c.id),
+    claims=st.lists(claim_st, max_size=6, unique_by=lambda c: c.id).flatmap(
+        lambda cs: st.tuples(st.just(cs), st.permutations(cs))
+    ),
     integrity=st.booleans(),
     absent=st.booleans(),
     finding=st.booleans(),
     ratio=st.floats(0.01, 1),
 )
-def test_gate_is_deterministic_and_order_independent(claims, integrity, absent, finding, ratio):
+def test_gate_decision_does_not_depend_on_claim_order(claims, integrity, absent, finding, ratio):
+    original, shuffled = claims
     kwargs = dict(
         integrity_finding=integrity,
         required_item_declared_absent=absent,
         other_finding=finding,
         review_ratio=ratio,
     )
-    first = decide(claims, **kwargs)
-    assert decide(claims, **kwargs) == first
-    assert decide(list(reversed(claims)), **kwargs).outcome == first.outcome
+    assert decide(original, **kwargs) == decide(shuffled, **kwargs)
+
+
+# --- precedence: INVESTIGATE > NEEDS_REVIEW > NOT_RECOMMENDED > CONSIDER > PROCEED ---------
+
+
+def identity_contradiction():
+    reads = tuple(ev(ID_B) for _ in range(3))
+    return Claim("id", ID_A, reads, is_identity=True)
+
+
+def test_each_outcome_is_reachable_on_its_own():
+    assert decide([supported()], integrity_finding=True).outcome is Outcome.INVESTIGATE
+    assert decide([identity_contradiction()]).outcome is Outcome.INVESTIGATE
+    assert decide([unverifiable()]).outcome is Outcome.NEEDS_REVIEW
+    assert (
+        decide([supported()], required_item_declared_absent=True).outcome is Outcome.NOT_RECOMMENDED
+    )
+    assert decide([supported()], other_finding=True).outcome is Outcome.CONSIDER
+    assert decide([supported()]).outcome is Outcome.PROCEED
+
+
+def test_investigate_beats_needs_review():
+    review_case = [supported("a"), unverifiable("b")]
+    assert decide(review_case).outcome is Outcome.NEEDS_REVIEW
+    assert decide(review_case, integrity_finding=True).outcome is Outcome.INVESTIGATE
+    both = [identity_contradiction(), unverifiable("b"), unverifiable("c")]
+    assert decide(both).outcome is Outcome.INVESTIGATE
+
+
+def test_needs_review_beats_not_recommended():
+    claims = [supported("a"), unverifiable("b")]
+    result = decide(claims, required_item_declared_absent=True)
+    assert result.outcome is Outcome.NEEDS_REVIEW
+
+
+def test_not_recommended_beats_consider():
+    claims = [supported("a"), supported("b"), contradicted("c")]
+    assert decide(claims).outcome is Outcome.CONSIDER
+    assert decide(claims, required_item_declared_absent=True).outcome is Outcome.NOT_RECOMMENDED
+    one = [supported("a")]
+    result = decide(one, required_item_declared_absent=True, other_finding=True)
+    assert result.outcome is Outcome.NOT_RECOMMENDED
+
+
+def test_consider_beats_proceed():
+    assert decide([supported("a")], other_finding=True).outcome is Outcome.CONSIDER
+    assert decide([supported("a")]).outcome is Outcome.PROCEED
+
+
+# --- materiality ----------------------------------------------------------------------------
+
+
+def immaterial(claim):
+    return Claim(claim.id, claim.declared, claim.evidence, claim.is_identity, material=False)
+
+
+def test_immaterial_unverifiable_claims_do_not_trigger_review():
+    claims = [supported("a"), immaterial(unverifiable("b"))]
+    assert decide(claims, review_ratio=0.5).outcome is Outcome.CONSIDER  # not NEEDS_REVIEW
+    only_immaterial = [immaterial(unverifiable("a"))]
+    assert decide(only_immaterial).outcome is Outcome.CONSIDER
+
+
+def test_immaterial_claims_do_not_dilute_the_material_ratio():
+    claims = [unverifiable("a"), *[immaterial(supported(f"s{i}")) for i in range(3)]]
+    assert decide(claims, review_ratio=0.5).outcome is Outcome.NEEDS_REVIEW
+
+
+# --- a documented property, independent of the implementation -------------------------------
+
+
+@given(st.lists(st.sampled_from(["supported", "unverifiable", "contradicted"]), max_size=6))
+def test_unverifiable_never_yields_proceed(kinds):
+    make = {"supported": supported, "unverifiable": unverifiable, "contradicted": contradicted}
+    claims = [make[k](str(i)) for i, k in enumerate(kinds)]
+    if any(k != "supported" for k in kinds) or not kinds:
+        assert decide(claims).outcome is not Outcome.PROCEED

@@ -4,45 +4,81 @@
 
 **Qasim Carim** · AI Solutions Architect & Applied AI Engineer · Johannesburg · [LinkedIn](https://www.linkedin.com/in/qasimcarim)
 
-Two document-AI systems I designed and built alone, explained at architecture level: what they do,
-the decisions behind them, how each decision was measured, and where they still fall short. The
-patterns that carry the safety argument are also implemented here as a small, tested Python
-package you can run in a minute.
+How I design document-AI systems that cannot quietly approve the wrong thing: models read, code
+decides, every failure escalates to a person, and each design decision is settled on a fixed
+dataset before it ships. Two production systems, explained at architecture level, with the
+benchmarks behind them, their negative results, and a tested package of the core patterns.
+
+```mermaid
+flowchart LR
+    D[Documents] --> R["Read<br/>vision / OCR + LLM"]
+    R --> G["Guard<br/>hidden text, injection"]
+    G --> C["Check<br/>claim matrix, OCR grounding"]
+    C --> X{"Decide<br/>deterministic code"}
+    X -->|confident and complete| A[Auto-route]
+    X -->|anything missing, failed or doubtful| P[Person reviews]
+    R -. every model call .-> GW[["Gateway: kill switch, data-sovereignty tier,<br/>cost reservation, narrow fallback"]]
+    X -. every decision .-> L[("Hash-chained audit ledger")]
+```
+
+## Three results
+
+1. **A benchmark found a fail-open defect on its first run, after four months latent.** When the
+   AI extraction returned nothing, documents were banded green from barcode fields alone and
+   auto-approved. Fixed the same day; a second code path with the same flaw was fixed three days
+   later.
+   Real-world impact could not be determined, and the write-up says so.
+   [Case study](benchmarks/extraction-benchmark.md#case-study-the-fail-open-defect)
+2. **No honest submitter was accused: 0/20 false contradictions** on held-out synthetic packs
+   (95% CI 0–16%), pinned by a release gate run before each reading change. On 100 real decisions the gate's agreement with
+   people is kappa 0.0, because it checks evidence and they judged fit; the write-up explains why
+   that is expected and what it cannot show. [Screening service](docs/agentic-screening-service.md#121-deterministic-decision-gate-vs-llm-judgment)
+3. **A multi-agent investigator was not shown to beat single-shot RAG** (62/100 vs 68/100,
+   McNemar p = 0.31) and cost about 16× more, so it did not ship. The test could not rule out a
+   small gain for the agent, and says so. [RAG vs agent](benchmarks/rag-vs-agent-test.md)
+
+**What you can run and check here:** [`reference/`](reference/), five of the safety patterns as
+a small package: 78 tests, strict type checks, and a mutation check in CI that breaks the code in
+17 ways and fails unless the tests catch every one. The evaluation method is reproducible end to
+end in [grounded-qa-lab](https://github.com/mqcarim/grounded-qa-lab), a public lab with its own
+data, pre-registration and CI. The production results above rest on private evidence files; the
+numbers are aggregates from them, labelled synthetic or real.
 
 ## The systems
 
-| | Sovereign document and workflow platform | Agentic document screening service |
+| | Document and workflow platform | Document screening service |
 |---|---|---|
-| What | On-premises appliance: capture, OCR, LLM extraction, permission-aware RAG, workflows. 16 containerised services on commodity CPU hardware | Checks a submission pack's documents against what the submitter declared. Fixed 12-node LangGraph pipeline, four model-backed agents, deterministic decision gate |
-| Status | Running on an appliance in internal use; no end-customer deployments | Live (December 2026) |
-| Volume | Not published | 100 real submissions replayed dry-run with 0 errors; a live batch of 25 written back with 0 held; audit chain verified across 17,964 events |
-| My role | Sole architect and developer | Sole architect and developer |
+| What | On-premises appliance: capture, OCR, LLM extraction, permission-aware RAG, workflows; 16 containerised services on commodity CPU hardware | Checks whether a submission's documents support what was declared; fixed 12-node LangGraph pipeline, deterministic decision gate |
+| Status | Running in internal use; no end-customer deployments | Live since December 2026: 25 results written back so far, after a 100-submission dry-run replay with 0 errors |
+| Role | Sole architect and developer | Sole architect and developer |
 | Write-up | [Platform](docs/sovereign-ai-platform.md) | [Screening service](docs/agentic-screening-service.md) |
-
-## Key results
-
-| Result | Basis | Detail |
-|---|---|---|
-| Fully correct documents **48% → 65%** after changes the benchmark drove | 60 synthetic documents, run twice | [Extraction benchmark](benchmarks/extraction-benchmark.md) |
-| A **fail-open defect** found the day the benchmark first ran: empty extractions were auto-approved. Fixed to escalate | Same set | [Case study](benchmarks/extraction-benchmark.md#case-study-the-fail-open-defect) |
-| **0/20** false contradictions on honest packs (95% CI 0.0–16.1%), pinned by a release gate | Held-out synthetic packs | [Release gate](benchmarks/release-gate.md) |
-| A multi-agent investigator was **no better** than single-shot RAG (62/100 vs 68/100, McNemar p = 0.31) at ~16× the cost. RAG shipped | Pre-registered, sealed synthetic questions | [RAG vs agent](benchmarks/rag-vs-agent-test.md) |
-| No cheaper or local reading stack met the pre-registered rule to replace cloud vision | 280 synthetic documents; real packs for agreement only | [Reading-path study](benchmarks/reading-path-study.md) |
 
 ## Decision records
 
-| # | Context | Decision | Evidence | Consequence |
-|---|---|---|---|---|
-| 1 | A screening outcome must be explainable, repeatable and fair to the submitter | Code decides from a claim matrix; the LLM assessment is advisory and never read by the gate | The assessor separated real outcomes with AUC **0.57** (95% CI 0.45–0.68) on 98 submissions | Outcomes are auditable and testable; no model output can choose one ([12.1](docs/agentic-screening-service.md#121-deterministic-decision-gate-vs-llm-judgment)) |
-| 2 | A false accusation is the worst error the screening service can make | Contradiction needs legible evidence; an identity contradiction needs three concordant checksum-valid reads | **0/20** false contradictions on honest packs | Recall is traded for safety: **15/20** planted discrepancies contradicted, the other 5 "could not check" ([12.2](docs/agentic-screening-service.md#122-recall-vs-false-contradictions)) |
-| 3 | Question answering over documents, where agents were the obvious candidate | Single-shot RAG is the default; agents are opt-in where they show measured value | Pre-registered sealed test: no significant gain, ~16× cost, ~26× p50 latency | The simple design shipped; the agent stayed experimental ([10.4](docs/sovereign-ai-platform.md#104-single-shot-rag-vs-a-multi-agent-investigator)) |
-| 4 | Small and mid-size owners cannot run GPUs; some data must never leave the box | CPU-only appliance; cloud models behind a sovereignty gate; local models only where data must stay on the machine | A 7B local model got **51.4%** of header fields vs **88.9%** for cloud, at ~208 s per document (12 synthetic documents) | Local inference is a sovereignty option, not a cost saving or an outage fallback ([10.1](docs/sovereign-ai-platform.md#101-cpu-only-appliance-vs-gpus)) |
-| 5 | Retrieval must never surface a document the caller may not read | Permissions, vectors and full-text in one PostgreSQL query; the ACL filters before either branch ranks; RRF with k = 60 | Property-tested in the [reference package](reference/) and in [grounded-qa-lab](https://github.com/mqcarim/grounded-qa-lab), where filtering only citations still leaked 64/400 answers and in-query filtering leaked none | One store to secure and back up; a dedicated vector database's scale features are given up ([10.2](docs/sovereign-ai-platform.md#102-pgvector-inside-postgresql-vs-a-separate-vector-database)) |
+1. **Code decides; the model only advises.** A screening outcome must be explainable and
+   repeatable, so the recommendation is a pure function of a claim matrix. The LLM's advisory
+   scores separated real outcomes with AUC 0.57 (CI 0.45–0.68), not distinguishable from chance,
+   and the gate never reads them. [12.1](docs/agentic-screening-service.md#121-deterministic-decision-gate-vs-llm-judgment)
+2. **Never contradict on evidence a person could not read.** A contradiction needs a legible
+   document; an identity contradiction needs three concordant checksum-valid reads. Result: 0/20
+   false contradictions and 15/20 planted discrepancies caught; the 5 missed were missing
+   documents, and the rule's own recall cost is unmeasured. [12.2](docs/agentic-screening-service.md#122-recall-vs-false-contradictions)
+3. **Agents must earn their place.** The investigator above stays experimental; the product's
+   assistant is a bounded tool-calling loop of at most five rounds. [10.4](docs/sovereign-ai-platform.md#104-single-shot-rag-vs-a-multi-agent-investigator)
+4. **CPU appliance, cloud models behind a sovereignty gate.** A 7B local model got 51.4% of header
+   fields against 88.9% for cloud, at about 208 s a document (12 synthetic documents), so local
+   inference is kept for data that must not leave the box, not as a saving. [10.1](docs/sovereign-ai-platform.md#101-cpu-only-appliance-vs-gpus)
+5. **Permissions, vectors and full text in one PostgreSQL query.** The access check runs before
+   either branch ranks, so nothing the caller may not read is ever a candidate; RRF with k = 60.
+   The same design is measured in grounded-qa-lab, where filtering only citations still leaked
+   64/400 answers and in-query filtering leaked none. [10.2](docs/sovereign-ai-platform.md#102-pgvector-inside-postgresql-vs-a-separate-vector-database)
 
-## Reading-path study: the numbers
+## Reading-path study
 
-Synthetic documents with known truth. Correct answers as k/n with 95% Wilson intervals. Local
-vision ran on a 100-document subset.
+Should the screening service read documents with cloud vision, or with cheaper or local stacks?
+Correct answers on synthetic documents, k/n with 95% Wilson intervals (answers are clustered
+within documents, so these intervals are optimistic). Local vision ran on a 100-document subset,
+where cloud vision scored 86.7% on identity documents.
 
 | Stack | Identity documents | Qualifications | Supporting documents | Honest packs wrongly flagged |
 |---|---|---|---|---|
@@ -51,65 +87,37 @@ vision ran on a 100-document subset.
 | OCR + local text model | 445/600 = 74.2% (70.5–77.5) | 80/80 = 100% (95.4–100) | 46/140 = 32.9% (25.6–41.0) | 0/40 |
 | Local vision model | 148/180 = 82.2% (76.0–87.1) | 40/40 = 100% (91.2–100) | 4/69 = 5.8% (2.3–14.0) | 0/10 |
 
-The local stacks read supporting-document content correctly (140/140 and 69/69) but wrote dates
-in a format the pipeline rejects; a shared date normaliser could recover that and is not built.
-Method, the replacement rule and limitations are in the [study](benchmarks/reading-path-study.md).
-
-## Runnable reference implementation
-
-[`reference/`](reference/) is a small Python package implementing the five patterns the safety
-argument rests on. Each module links to the write-up section it illustrates. CI runs it on Ubuntu
-and Windows with Python 3.12 and 3.13, and a mutation check breaks each pattern on purpose to prove
-the tests notice.
-
-| Pattern | Code | Tests |
-|---|---|---|
-| Hash-chained, tamper-evident audit ledger with a `verify` CLI | [ledger.py](reference/src/docai_patterns/ledger.py) | [tests](reference/tests/test_ledger.py) |
-| Fail-closed worst-field banding, with the fail-open regression test | [banding.py](reference/src/docai_patterns/banding.py) | [tests](reference/tests/test_banding.py) |
-| Provider fallback on provider errors only, never after a refusal or policy block | [fallback.py](reference/src/docai_patterns/fallback.py) | [tests](reference/tests/test_fallback.py) |
-| ACL-before-rank hybrid retrieval with RRF (k = 60) | [retrieval.py](reference/src/docai_patterns/retrieval.py) | [tests](reference/tests/test_retrieval.py) |
-| Deterministic decision gate over a claim matrix, with the legibility rule | [decision_gate.py](reference/src/docai_patterns/decision_gate.py) | [tests](reference/tests/test_decision_gate.py) |
-
-```sh
-cd reference && uv sync --extra dev && uv run pytest     # or: pip install -e ".[dev]" && pytest
-```
+No stack met the pre-registered rule to replace vision; each failed on accuracy (gap bound over 3
+points) or coverage on real packs (over 5 points more "could not check"). The verdict matrix,
+method and limits are in the [study](benchmarks/reading-path-study.md).
 
 ## Repository map
 
 ```text
-docs/         the two architecture write-ups (pipeline, guard, claim matrix, gateway, RAG, ledger)
+docs/         the two architecture write-ups
 diagrams/     platform, capture pipeline, LLM gateway, screening pipeline (Mermaid)
 benchmarks/   extraction benchmark and postmortem, reading-path study, RAG vs agent, release gate
-reference/    runnable reference implementation of five patterns, with tests and CI
+reference/    the runnable reference package, with tests, type checks and a mutation check in CI
 ```
-
-## Engineering principles
-
-- **Measure before you scale.** The riskiest decisions (how to read documents, whether to use
-  agents, what may auto-approve) were settled on fixed datasets, and negative results are
-  published as they came out.
-- **Fail closed.** No answer, malformed output or a truncated answer never produces an approval.
-  A floor can only escalate a band.
-- **Code decides.** Models read, extract and propose; deterministic code makes the decision.
-- **Sovereignty is enforced, not documented.** Sensitivity is declared on each model request and
-  checked in the gateway; the most restricted class cannot reach a cloud model in any mode.
 
 ## How this was built
 
-I designed both systems, built them, ran them and made every decision recorded here. The
-write-ups were drafted with Claude Code (Anthropic's coding agent) from my repositories and notes,
-under my direction. Claude Code also wrote the `reference/` package,
-working only from the public write-ups in this repository, with no access to the private code;
-its tests are mutation-checked in CI. Every figure was checked against a private evidence file
-that records the source of each number. Reviews mentioned in the history were run by separate
-Claude instances briefed as sceptical reviewers, not by people.
+I designed both systems, set their requirements and acceptance tests, ran them, and made every
+decision recorded here. I built them with AI coding agents, mainly Claude Code (Anthropic's coding
+agent), as pair programmers: I directed the work, reviewed the changes and owned the results.
+The write-ups were drafted the same way from my repositories and notes. The `reference/` package
+was written by Claude Code from the public write-ups only; the agent was instructed not to open the
+private code, and the modules differ from it in structure and detail. Every figure was checked
+against a private evidence file that records its source. Reviews of this repository were run by
+separate Claude instances briefed as sceptical hiring reviewers, not by people; the fixes are in
+the commit history.
 
 ## Scope and confidentiality
 
 - **Here:** architecture-level descriptions, aggregate results, and a reference package written
-  for this repository. Pseudocode and reference code are not taken from either codebase.
+  for this repository. Pseudocode describes the private logic in outline; no code is copied.
 - **Not here:** source code, prompts, test fixtures, raw benchmark data, real documents, personal
-  data, deployment or security configuration.
+  data, deployment configuration or exact security settings.
 - **Numbers:** aggregates from the runs described. Synthetic datasets are labelled synthetic;
   real-data figures are agreement or completion rates, never accuracy.
 

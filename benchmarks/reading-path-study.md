@@ -30,9 +30,11 @@ Before any results were seen, the rule was fixed. A stack may replace vision for
 | # | Condition | Test |
 |---|---|---|
 | c1 | **Safety** | No honest pack wrongly flagged, and no wrong identity value accepted |
-| c2 | **Accuracy** | Not worse than vision by more than a small, pre-set margin, judged on a one-sided confidence bound rather than the point estimate |
-| c3 | **Coverage** | On real packs, does not leave materially more claims "could not check" than vision |
+| c2 | **Accuracy** | Not worse than vision by more than **3 points**, judged on the one-sided 95% bound rather than the point estimate |
+| c3 | **Coverage** | On real packs, leaves at most **5 points** more claims "could not check" than vision (point estimate) |
 | c4 | **Cost or data egress** | Must be cheaper, or keep data on the machine |
+
+All four: "can replace". Safe and cheaper (or less egress) but failing c2 or c3: "can assist", meaning a support-only first pass. A condition that was not measured never passes.
 
 Rates are reported as k/n with 95% Wilson intervals. Every published number is generated from the metrics file and checked against it by a script, so the report cannot drift from the data.
 
@@ -47,8 +49,15 @@ The changes are disclosed in the report.
 
 ## Results
 
-Correct answers on synthetic documents, as k/n with 95% Wilson intervals. Local vision ran on a
-100-document subset because of time; that cut was recorded before its run.
+Correct answers on synthetic documents, as k/n with 95% Wilson intervals. The study used the whole
+synthetic set, development and test splits together (80 packs, 40 of them honest); the
+[release gate](release-gate.md) uses only the test split. Local vision ran on a 100-document subset
+because of time; that cut was recorded before its run. On that same subset, vision read 86.7% of
+identity answers, so the like-for-like gap is 4.5 points, not 5.5.
+
+The Wilson intervals treat each answer as independent. Identity answers come three to a document
+(200 documents), so they are clustered and the true intervals are wider; the verdicts below use
+the one-sided bounds and real-pack bootstrap intervals from the full report.
 
 | Stack | Identity documents | Qualifications | Supporting documents | Honest packs wrongly flagged |
 |---|---|---|---|---|
@@ -62,9 +71,28 @@ local stacks had the content right in 140/140 and 69/69, but wrote dates in form
 rejects.
 
 What happened with each alternative:
-- **OCR + cloud text** lost its ground on identity documents. On qualifications and supporting documents, it matched vision.
+- **OCR + cloud text** lost its ground on identity documents. On qualifications and supporting documents, it matched vision. On identity documents the local text model scored slightly higher than the cloud text model (74.2% against 70.3%); the intervals overlap and the study draws nothing from it.
 - **Local stacks** read content well in places but failed on structure. In particular, dates came out in formats the pipeline does not accept, so they counted as "could not check". A shared date normaliser could recover that, but it is not built and the study claims nothing for it.
 - **No fully local stack** met the safety, accuracy and coverage conditions for any document type.
+- **A fifth arm**, the document-management system's own text layer, could be scored only on real packs (synthetic files could not be written into that system). It failed coverage for every document type and is not in the table.
+
+### The verdict, condition by condition
+
+Every stack passed safety (c1: 0 honest packs flagged, 0 wrong identity values accepted) and cost or egress (c4). What failed was accuracy (c2, gap bound in points, bar 3) or coverage (c3, excess "could not check" on real packs, bar 5):
+
+| Document type | Stack | c2 accuracy bound | c3 coverage excess | Verdict |
+|---|---|---|---|---|
+| Identity | OCR + cloud text | FAIL +20.1 | pass −4.6 | can assist |
+| Identity | OCR + local text | FAIL +16.5 | pass −4.3 | can assist |
+| Identity | Local vision | FAIL +7.9 | not measured | can assist |
+| Qualifications | OCR + cloud text | FAIL +3.3 | FAIL +14.3 | can assist |
+| Qualifications | OCR + local text | FAIL +3.3 | FAIL +22.7 | can assist |
+| Qualifications | Local vision | FAIL +6.3 | not measured | can assist |
+| Supporting | OCR + cloud text | pass +1.9 | FAIL +15.9 | can assist |
+| Supporting | OCR + local text | FAIL +73.3 | FAIL +52.6 | can assist |
+| Supporting | Local vision | FAIL +97.4 | not measured | can assist |
+
+On qualifications, a stack level with vision on 40 answers still fails c2, because with that sample the gap could be as large as the bound shows. That is the rule working as designed: a small sample cannot prove "no worse".
 
 **Total model cost** of the whole campaign was **R46.78**, tracked in the audit ledger.
 

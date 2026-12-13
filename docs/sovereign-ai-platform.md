@@ -42,7 +42,7 @@ The appliance is a Docker Compose stack that defines **16 services**. Two of the
 Design points:
 - **One database.** Relational data, vectors, full-text indexes and audit chains all live in PostgreSQL. There is no second store to secure or keep in sync (see [trade-off 10.2](#102-pgvector-inside-postgresql-vs-a-separate-vector-database)).
 - **One door to the models.**
-  - Every model and embedding call from the portal and its background services goes through the gateway ([section 7](#7-the-llm-gateway)).
+  - Chat and embedding calls from the portal and its background services go through the gateway ([section 7](#7-the-llm-gateway)). A speech-to-text path calls its transcription service directly and is not covered by the gateway's controls.
   - The capture service can send its extraction calls through the same gateway or call providers directly; the gateway route is a configuration switch, and the benchmark was run both ways ([extraction benchmark](../benchmarks/extraction-benchmark.md)).
   - The OCR sidecar's own models (OCR, few-shot embeddings) run locally, outside the gateway.
 - **Bounded resources.** Every service has a memory limit. The two local model runtimes are pinned to separate CPU core sets and sit on an isolated internal network that only the services that need them can reach.
@@ -179,7 +179,8 @@ The gateway is a middleware chain built on **Microsoft.Extensions.AI**. Each mid
 Sovereignty tier rules:
 - **Most restricted tier:** can never reach a non-local endpoint, in any mode.
 - **Middle tier:** needs a documented legal basis before it may go to a cloud region.
-- **Modes:** enforce mode blocks violations. The appliance runs in **audit mode by default**: middle-tier violations are recorded as would-block, and the call proceeds. Enforce mode is a configuration switch.
+- **Modes:** enforce mode blocks middle-tier violations; audit mode records them and lets the call proceed. The mode is configuration, and enforcement of the middle tier is not yet the default (see limitations). The most restricted tier is blocked in both modes.
+- **A block is final for that call.** The gateway does not try the next endpoint after a sovereignty block. So a feature that may carry the most restricted tier must be routed to a local endpoint first; routed to a cloud endpoint first, its calls are refused, not rerouted. Routing order is therefore part of the safety configuration, and a misrouted feature fails closed.
 
 **Fallback is deliberately narrow.**
 - The loop moves to the next endpoint only when the provider itself failed.
@@ -249,17 +250,17 @@ Local inference is therefore a **sovereignty option** chosen per template for da
 - **Revisit when.** Providers return reliable token probabilities, or calibration data is large enough to fit per-template calibrators.
 
 ### 10.4 Single-shot RAG vs a multi-agent investigator
-- **Decision.** Single-shot retrieval is the shipped design. A LangGraph investigator was built as an experiment and stayed one.
+- **Decision.** The investigator does not ship. A LangGraph investigator was built as an experiment and stayed one; the product's question answering is the bounded tool-calling assistant described in [section 8](#8-schema-constrained-agent-steps).
 - **Alternatives considered.** The investigator (planner, parallel hypothesis branches, critic, verifier) as the default question-answering path.
-- **Evidence.** A pre-registered test on 100 sealed questions over a synthetic corpus, comparing a purpose-built single-shot RAG harness with the investigator over the same retriever:
+- **Evidence.** A pre-registered test on 100 sealed questions over a 63-document synthetic corpus, comparing a purpose-built single-shot RAG harness with the investigator over the same retriever. Neither arm is the shipped assistant; an arm for it was designed and not run:
 
 | System | Score | Cost per question | Latency p50 |
 |---|---|---|---|
 | Single-shot RAG | **68%** (95% CI 58–76) | **$0.00049** | **1.5 s** |
 | Investigator | **62%** (95% CI 52–71) | **$0.00787**, about 16× | **39 s**, about 26× |
 
-  The difference was not significant: exact McNemar p = 0.31. [Full write-up](../benchmarks/rag-vs-agent-test.md).
-- **Why.** The agent was no better, and it was much more expensive and slower.
+  The difference was not significant: exact McNemar p = 0.31 (15 questions only RAG passed, 9 only the investigator passed). The test cannot show the two are equivalent: the interval on the difference runs to about 4 points in the investigator's favour. [Full write-up](../benchmarks/rag-vs-agent-test.md).
+- **Why.** The agent was not shown to be better, and it was much more expensive and slower; the cost decided it.
 - **Cost.** Questions that genuinely need several hops get no extra machinery.
 - **Revisit when.** A question class shows a significant gain for the agent on a sealed test.
 
@@ -269,9 +270,9 @@ Local inference is therefore a **sovereignty option** chosen per template for da
 
 | Limitation | Why it matters | Next step |
 |---|---|---|
-| **Confidence is not calibrated.** In the 0.95–0.99 confidence bin, observed accuracy was only 63% | Some wrong values score high and can auto-approve | Per-template isotonic calibration against the benchmark set; replay thresholds before changing them |
+| **Confidence is not calibrated.** In the 0.95–0.99 confidence bin, observed accuracy was only 22 of 35 fields (63%) | Some wrong values score high and can auto-approve | An offline isotonic calibration and threshold replay on the synthetic benchmark was built in December 2026; live thresholds are unchanged until it is validated on more data |
 | **The few-shot gain has not been measured** | The loop works end to end, but its accuracy benefit is unproven | A/B the benchmark with few-shot off and on, using corrections seeded from a separate synthetic batch |
-| **No retrieval-quality metrics yet** | There is no recall@k or MRR figure for hybrid search, and the vector distance cut-off is not yet calibrated | Score labelled query sets vector-only and hybrid, then tune the cut-off |
+| **Retrieval quality measured only on synthetic data** | A retrieval evaluation with a vector cut-off calibration was built in December 2026 on a synthetic corpus; there is no figure on real queries | Label a sample of real queries and repeat |
 | **Sovereignty runs in audit mode by default** | Middle-tier data can reach the cloud with only a would-block record; only the most restricted tier is hard-blocked | Turn on enforce mode once a redaction stage exists |
 | **No PII redaction before cloud calls** | Enforce mode can only refuse, not redact, which limits what can use cloud models | Add a redaction stage before the sovereignty gate |
 | **No gateway-level input and output guardrails** | Each feature validates its own outputs | Shared guardrail and schema-repair stages in the gateway |
@@ -279,5 +280,5 @@ Local inference is therefore a **sovereignty option** chosen per template for da
 | **No automatic cloud-to-local failover** | During a provider outage, cloud-routed extraction fails and is escalated for review | Deliberate for now, given the local accuracy gap |
 | **The OCR retry path is built but switched off** | Pending a soak test | Enable after soak; document dead-letter handling |
 | **No idempotency key on document writes into the vault** | A retried write could duplicate a document | Add an idempotency key |
-| **No CI gate on merges** | The benchmark found a defect that monitoring missed; it should block releases | Make the synthetic benchmark a release gate, as the screening service does ([release gate](../benchmarks/release-gate.md)) |
+| **The release gate is not in CI** | Since December 2026 the extraction benchmark is a required pre-release check with a measured noise floor, but it is run by hand, not on every merge | Run it in CI on a schedule and before tagged releases |
 | **Monitoring** | The fail-open defect was found by the benchmark, not by an alert | Alert on green documents with zero AI-sourced fields, and on AI failure rate rising while the green rate stays flat |

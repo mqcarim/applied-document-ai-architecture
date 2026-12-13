@@ -5,9 +5,9 @@
 **Question.** How accurate is the capture pipeline end to end? How often does it approve a wrong document without a person seeing it? And which changes actually help?
 
 **Headline**
-- Benchmark-driven changes raised fully correct documents from **48% to 65%**.
+- Benchmark-driven changes raised fully correct documents from **29/60 (48%) to 39/60 (65%)**; each configuration was run twice with the same result.
 - Setting reasoning effort to *low* cut model cost from **$2.55 to $1.31 per 1,000 documents** and removed every truncated answer.
-- The benchmark found a **fail-open defect** that monitoring had missed ([case study](#case-study-the-fail-open-defect)).
+- The benchmark found a **fail-open defect** that had been latent for about four months and that monitoring had missed ([case study](#case-study-the-fail-open-defect)).
 
 ---
 
@@ -48,7 +48,7 @@ Documents are dropped into a dedicated evaluation folder and run through the **l
 
 | Change | Effect | Evidence |
 |---|---|---|
-| English OCR recogniser (the default dropped the spaces between words) | Fully correct documents **48% → 65%**; multi-word values found verbatim **12.2% → 87.8%**; character error rate **10.9% → 5.1%** | Each run twice |
+| English OCR recogniser (the default dropped the spaces between words) | Fully correct documents **29/60 → 39/60** (48%, 95% CI 36–61, to 65%, 52–76); multi-word values found verbatim **12.2% → 87.8%**; character error rate **10.9% → 5.1%** | Each configuration run twice, same rates both times. No paired test was computed; the intervals overlap, so the repeat is the main evidence |
 | Reasoning effort *low* on the reasoning model | Truncated or failed calls **6–8 per run → 0**; cost **$2.55 → $1.31** per 1,000 documents | Reasoning tokens shared the output budget and crowded out the answer on long documents |
 | Completeness floor (fail closed) | Silent errors **17 → 13**; error catch rate **50% → 65%** | Like-for-like on the 58 documents both runs completed |
 
@@ -69,7 +69,7 @@ Representative run on the reasoning model at low effort, with English OCR:
 | Cloud cost | about $0.00152 per document |
 
 ### Calibration: a negative finding
-In the 0.95–0.99 confidence bin, observed accuracy was only **63%**. The confidence score measures whether the value appears on the page, not whether it is right. A value can be printed on the page and still be in the wrong field.
+In the 0.95–0.99 confidence bin, observed accuracy was only **22 of 35 fields (63%, 95% CI 46–77)**, and the bins are not monotonic: a lower bin did better on 4 fields. The confidence score measures whether the value appears on the page, not whether it is right. A value can be printed on the page and still be in the wrong field.
 
 What this means in practice:
 - Thresholds alone cannot remove silent errors.
@@ -90,9 +90,20 @@ Local inference is therefore a sovereignty option, not a cost saving.
 
 ## Case study: the fail-open defect
 
-*Blameless postmortem, condensed. All impact figures come from the synthetic benchmark.*
+*Blameless postmortem, condensed. The impact figures come from the synthetic benchmark; real-world impact could not be determined (see Impact).*
 
-**Summary.** When the AI extraction step returned nothing, the document's band was computed from its barcode fields alone. It came out green, and the document was auto-approved with its AI fields empty. The benchmark found this the day it was first run. No alert, metric or review would have caught it.
+**Summary.** When the AI extraction step returned nothing, the document's band was computed from its barcode fields alone. It came out green, and the document was auto-approved with its AI fields empty. The defect was latent for about four months. The benchmark found it on its first run; no alert, metric or review had caught it.
+
+**Timeline**
+
+| Date | Event |
+|---|---|
+| 2026-06-27 | Band patching for barcode fields introduced (reworked 06-30); the defect starts here |
+| 2026-11-05 | Synthetic benchmark built and first run; 5 green documents with a required field missing; fixed and released the same day |
+| 2026-11-07 | A second code path that makes the same decision found without the fix |
+| 2026-11-08 | Second path fixed; error logs made safe for personal data |
+
+Detection latency: about four months from introduction, zero days from the benchmark's first run.
 
 **Trigger.** A provider withdrew the extraction model, and every AI call began to fail. On the synthetic benchmark, documents kept being approved anyway. There were no end-customer deployments at the time.
 
@@ -115,12 +126,15 @@ Local inference is therefore a sovereignty option, not a cost saving.
 
 The two lost documents had been silent errors before. They left the count without being fixed, which is why lost documents are reported separately rather than counted as improvements.
 
+**Impact on real documents: not determinable.** The system had 13 sample dispatches in its history: 4 could be inspected (all had a working AI call; none was affected) and 9 could not. In-house installations run on separate machines that this investigation could not inspect, so their exposure is unknown. That is stated as unknown, not as zero.
+
 **What went well**
-- The benchmark caught the defect within a day of existing.
+- The benchmark caught the defect on its first run, the day it was built.
 - The fix can only escalate a band, so it cannot introduce a new silent error.
 
 **What didn't**
-- A second code path that produces bands had the same defect and survived the first fix. A later search for the same pattern found and fixed it.
+- The defect lived for four months because nothing measured the end-to-end decision on known-truth documents until then.
+- A second code path that produces bands had the same defect and survived the first fix for two days. A search for the same pattern found and fixed it.
 
 **Lessons**
 - **"Worst of nothing" needs a defined value, and it must be the unsafe one.** Any aggregation over an empty set in a safety decision should fail closed.
@@ -132,4 +146,4 @@ The two lost documents had been silent errors before. They left the count withou
 - Alert on green documents with zero AI-sourced fields.
 - Alert when the AI failure rate rises while the green rate stays flat.
 - Record the reason for each band with the result.
-- Make the synthetic benchmark a release gate.
+- Make the synthetic benchmark a release gate: done in December 2026, as a pre-release check with a measured noise floor.

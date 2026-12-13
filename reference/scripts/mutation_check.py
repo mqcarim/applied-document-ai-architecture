@@ -1,4 +1,5 @@
-"""Prove the tests are not vacuous: break the code five ways, expect the suite to fail.
+"""Prove the tests are not vacuous: break the code in each way listed in MUTATIONS (below),
+expect the suite to fail every time.
 
 Each mutation is applied to a temporary copy of the package, never in place, so there is
 nothing to restore. Exits non-zero unless the unmutated control passes and every mutation
@@ -7,6 +8,7 @@ makes pytest fail with ordinary test failures (exit code 1).
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -26,8 +28,8 @@ MUTATIONS = [
     (
         "fallback continues after a policy block",
         f"{PKG}/fallback.py",
-        "if not isinstance(outcome, ProviderError):",
-        "if isinstance(outcome, Ok):",
+        "if not isinstance(outcome, ProviderError) or tried == len(providers):",
+        "if isinstance(outcome, Ok) or tried == len(providers):",
     ),
     (
         "ACL filter skipped",
@@ -53,13 +55,99 @@ MUTATIONS = [
         "if e.confidence >= CONFIDENCE_FLOOR and e.legibility >= LEGIBILITY_FLOOR",
         "if e.confidence >= CONFIDENCE_FLOOR",
     ),
+    (
+        "hybrid retrieval loses the vector branch",
+        f"{PKG}/retrieval.py",
+        "rrf([bm25_rank(query, permitted), vector_rank(query, permitted)])",
+        "rrf([bm25_rank(query, permitted)])",
+    ),
+    (
+        "hybrid retrieval loses the BM25 branch",
+        f"{PKG}/retrieval.py",
+        "rrf([bm25_rank(query, permitted), vector_rank(query, permitted)])",
+        "rrf([vector_rank(query, permitted)])",
+    ),
+    (
+        "RRF_K set to 1",
+        f"{PKG}/retrieval.py",
+        "RRF_K = 60  # Cormack",
+        "RRF_K = 1  # Cormack",
+    ),
+    (
+        "NEEDS_REVIEW and NOT_RECOMMENDED swapped in precedence",
+        f"{PKG}/decision_gate.py",
+        """    elif material and unverifiable_material / len(material) >= review_ratio:
+        outcome = Outcome.NEEDS_REVIEW
+    elif required_item_declared_absent:
+        outcome = Outcome.NOT_RECOMMENDED
+""",
+        """    elif required_item_declared_absent:
+        outcome = Outcome.NOT_RECOMMENDED
+    elif material and unverifiable_material / len(material) >= review_ratio:
+        outcome = Outcome.NEEDS_REVIEW
+""",
+    ),
+    (
+        "NEEDS_REVIEW evaluated before INVESTIGATE",
+        f"{PKG}/decision_gate.py",
+        """    if integrity_finding or identity_contradicted:
+        outcome = Outcome.INVESTIGATE
+    elif material and unverifiable_material / len(material) >= review_ratio:
+        outcome = Outcome.NEEDS_REVIEW
+""",
+        """    if material and unverifiable_material / len(material) >= review_ratio:
+        outcome = Outcome.NEEDS_REVIEW
+    elif integrity_finding or identity_contradicted:
+        outcome = Outcome.INVESTIGATE
+""",
+    ),
+    (
+        "decision gate ignores material",
+        f"{PKG}/decision_gate.py",
+        "material = [c for c in claims if c.material]",
+        "material = list(claims)",
+    ),
+    (
+        "ledger sequence check removed",
+        f"{PKG}/ledger.py",
+        "if seq != expected_seq:",
+        "if False:",
+    ),
+    (
+        "seq dropped from the row hash",
+        f"{PKG}/ledger.py",
+        "_canonical([seq, ts, kind, payload_sha256, prev_hash])",
+        "_canonical([ts, kind, payload_sha256, prev_hash])",
+    ),
+    (
+        "derived incomplete ignored for empty required fields",
+        f"{PKG}/banding.py",
+        "incomplete=incomplete or bool(empty),",
+        "incomplete=incomplete,",
+    ),
+    (
+        "raised timeout not treated as a provider error",
+        f"{PKG}/fallback.py",
+        "PROVIDER_FAULTS = (TimeoutError, ConnectionError)",
+        "PROVIDER_FAULTS = ()",
+    ),
+    (
+        "empty ledger reported OK",
+        f"{PKG}/ledger.py",
+        'return VerifyResult(allow_empty, 0, reason="EMPTY: 0 rows", empty=True)',
+        'return VerifyResult(True, 0, reason="EMPTY: 0 rows", empty=True)',
+    ),
 ]
 
 
 def run_pytest(workdir: Path) -> tuple[int, list[str]]:
+    # Tests import the installed package; put the copy's src first so the mutation is the
+    # code under test, not the unmutated install.
+    env = {**os.environ, "PYTHONPATH": str(workdir / "src")}
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-x", "-rf", "-p", "no:cacheprovider"],
         cwd=workdir,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -100,7 +188,11 @@ def main() -> int:
             for line in failed[:3]:
                 print(f"    {line}")
             ok &= caught
-    print("all mutations caught" if ok else "MUTATION CHECK FAILED")
+    print(
+        f"all {len(MUTATIONS)} mutations caught"
+        if ok
+        else f"MUTATION CHECK FAILED ({len(MUTATIONS)} mutations)"
+    )
     return 0 if ok else 1
 
 

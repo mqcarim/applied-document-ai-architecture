@@ -61,7 +61,10 @@ IMMEDIATE` weakened to a deferred `BEGIN`, a connection error not treated as a p
 the ACL needing all of a document's groups instead of any, and BM25 without IDF. The last five
 were added after an independent review hand-wrote mutants and those five survived. The list is
 hand-written, so it is evidence the listed behaviours are tested, not a general mutation score.
-CI runs it on every matrix cell, together with
+For that, `.github/workflows/mutation-score.yml` runs mutmut over all of `src/` on demand: 609
+of 642 mutants killed (94.9%). The 33 survivors are 32 equivalent mutants and one tuning
+constant, each listed with its reason in [MUTATION_SURVIVORS.md](MUTATION_SURVIVORS.md).
+The hand-written check runs on every push, on every matrix cell, together with
 ruff, `mypy --strict` on `src`, and pytest against the installed package.
 
 ## Honest limits

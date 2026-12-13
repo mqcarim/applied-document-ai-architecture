@@ -39,9 +39,10 @@ flowchart LR
    small gain for the agent, and says so. [RAG vs agent](benchmarks/rag-vs-agent-test.md)
 
 **What you can run and check here:** [`reference/`](reference/), five of the safety patterns as
-a small package: 127 tests, strict type checks, and a mutation check in CI that applies 22
-hand-written breaks and fails unless the tests catch each one. Five of the 22 were added after an
-independent review found breaks the tests missed; the list is chosen by hand, not generated. The evaluation method is reproducible end to
+a small package: 127 tests and strict type checks. A generated mutation run kills 609 of 642
+mutants (94.9%); every one of the 33 survivors is listed with the reason it is left alive
+([register](reference/MUTATION_SURVIVORS.md)), and the run found and fixed a real crash. CI also
+applies 22 hand-written breaks on every push. The evaluation method is reproducible end to
 end in [grounded-qa-lab](https://github.com/mqcarim/grounded-qa-lab), a public lab with its own
 data, pre-registration and CI. The production results above rest on private evidence files; the
 numbers are aggregates from them, labelled synthetic or real.

@@ -38,7 +38,7 @@ flowchart LR
    McNemar p = 0.31) and cost about 16× more, so it did not ship. The test could not rule out a
    small gain for the agent, and says so. [RAG vs agent](benchmarks/rag-vs-agent-test.md)
 
-**Limitations are tracked, and some have been fixed.** The platform write-up lists what was fixed after first publication, with dates and measured effects, and what is still open, including a redaction policy that costs accuracy and still fails the release gate on two repeatable errors. [Fixed and open items](docs/sovereign-ai-platform.md#11-known-limitations-and-next-steps)
+**Limitations are tracked, and some have been fixed.** The platform write-up lists what was fixed after first publication, with dates and measured effects, and what is still open, including redaction, which still costs some accuracy. After a December 2026 precision fix the release gate still fails both synthetic re-runs (by one new error in one, two documents in the other), though the two repeatable auto-approved errors traced to masking are gone. [Fixed and open items](docs/sovereign-ai-platform.md#11-known-limitations-and-next-steps)
 
 **What you can run and check here:** [`reference/`](reference/), five of the safety patterns as
 a small package: 127 tests and strict type checks. A generated mutation run kills 609 of 642

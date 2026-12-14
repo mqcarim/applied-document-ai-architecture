@@ -33,4 +33,6 @@ flowchart TD
 | Middle tier, no documented basis for cloud | Refused in enforce mode. In audit mode, the appliance default, it is recorded as would-block and proceeds | — |
 | Credit reservation fails | Refused; dependent workflow instances pause | No |
 
+Since December 2026 the gateway also has a redaction stage and input and output checks, described in the write-up; the diagram shows the six original stages.
+
 Fallback never routes around a control. A call stopped on purpose stays stopped.

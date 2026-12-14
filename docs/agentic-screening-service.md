@@ -273,11 +273,11 @@ How documents should be read (cloud vision against OCR plus a text model, and lo
 
 | Limitation | Implication |
 |---|---|
-| **The Reader and Verifier share a model family** | The Verifier checks the Assessor, not the Reader. A Reader misread is limited by OCR grounding and the three-read rule, not by the Verifier |
+| **The Reader and Verifier share a model family** | The Verifier checks the Assessor, not the Reader. A Reader misread is limited by OCR grounding and the three-read rule, not by the Verifier. A cross-family second read of identity numbers was measured on 100 synthetic identity documents (December 2026): it caught no misread beyond the 4 that OCR grounding already flagged, and it falsely flagged 13 of 93 identity numbers and 17 of 75 dates of birth, so it was not adopted |
 | **The Assessor is weak (AUC 0.57)** | That is why it is advisory. It should not be presented as separating good submissions from bad |
 | **Synthetic test sets are small** | 0/20 has a 95% upper bound of 16.1%. The gate shows no regression against the baseline, not a low absolute rate |
 | **Real-data results are completion and agreement figures, not accuracy** | Real submissions have no ground truth. The replay proves the pipeline runs; agreement with people's decisions is kappa 0.0 because they judge fit and the gate does not ([12.1](#121-deterministic-decision-gate-vs-llm-judgment)) |
-| **The release gate is run by hand** | CI runs the offline test suite; the gate is a script run before a reader change ships, not yet a CI step |
+| **The release gate is run by hand** | An offline test workflow exists but has not yet been run in CI; the gate is a script run by hand before a reader change ships |
 | **No signature or expiry-date validation** | Out of scope today; the checks cover identity, presence, dates and consistency only |
 | **No automatic cross-provider failover** | A provider outage fails runs closed, with an error status, until the provider recovers |
-| **The analytics agent is not yet proven** | Its exact-match evaluation is too small to support any accuracy claim. Numeric answers are checked against the query result before they are shown |
+| **The analytics agent has one synthetic evaluation** | It answered 37 of 50 synthetic questions exactly (74.0%, 95% Wilson interval 60.4–84.1), up from an earlier 8-question check that was too small to support any claim. That is one set of synthetic questions, not production accuracy. Numeric answers are checked against the query result before they are shown |

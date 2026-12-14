@@ -125,7 +125,8 @@ if line_item_answer_truncated:
 The floors exist because of a real defect, found by the benchmark ([case study](../benchmarks/extraction-benchmark.md#case-study-the-fail-open-defect)):
 - When extraction returned nothing, the band was computed from barcode fields alone. It came out green, and the document was auto-approved.
 - The fix applies to both code paths that produce bands.
-- On malformed JSON the extractor does not retry. The fields come back empty, so the floors escalate the document to review, and a person keys it.
+- On malformed JSON the extractor makes one repair attempt (fixed 2026-12-13; before that it did not retry). If the repair is also malformed, the call counts as an AI failure, the fields come back empty, the floors escalate the document to review, and a person keys it.
+- **Line-item completeness (partial, 2026-12-13).** A template can declare how to recognise a line-item row on the page. If the OCR text shows more rows than the model returned, the band is raised to at least amber. It can only escalate, on both code paths. It works only for templates that declare a row pattern, and only the synthetic evaluation template has one so far.
 
 ## 5. Few-shot learning from reviewer corrections
 
@@ -135,7 +136,16 @@ When a reviewer corrects a field on the verification desk, the correction become
 2. **Retrieve.** On the next extraction for that template, the **three nearest corrections per field** (cosine distance) are retrieved. They are scoped to the template, and each template opts in separately.
 3. **Inject.** They go into the prompt's few-shot section as pairs showing what was extracted before and what the reviewer corrected it to.
 
-The loop is verified end to end: after a correction was stored, the next extraction's prompt included it. Whether it improves accuracy has not yet been measured ([limitations](#11-known-limitations-and-next-steps)).
+The loop is verified end to end: after a correction was stored, the next extraction's prompt included it.
+
+**Measured (2026-12-14, synthetic).** The 60-document benchmark was run twice with few-shot off and twice with it on. The 11 examples were reviewer-style corrections to wrong header fields, taken from a separate synthetic batch (26 documents, a different seed, with four colliding note numbers removed) and stored the way production stores them. The median prompt grew from about 1,730 to about 1,990 tokens, which shows the examples were injected.
+
+| | Fully correct (two runs) | Documents with a silent error (two runs) | Date correct, of 60 | Order number correct, of 60 |
+|---|---|---|---|---|
+| Off | 61.7%, 63.3% | 7, 6 | 57, 57 | 46, 46 |
+| On | 65.0%, 61.7% | 4, 7 | 60, 60 | 49, 49 |
+
+At document level the difference is within run-to-run noise, so no document-level gain is claimed. The two fields the corrections targeted improved in both runs with examples. See the [limitations](#11-known-limitations-and-next-steps).
 
 ## 6. Permission-aware hybrid RAG
 
@@ -157,8 +167,8 @@ score(chunk)    = 1/(60 + vector_rank) + 1/(60 + text_rank)               -- rec
 - **Permissions before ranking.** A chunk the caller cannot see never enters either branch. Nothing is retrieved and then filtered in application code, so ranking cannot reveal that a restricted document exists.
 - **One place for permission logic.** The vault access check is a single SQL function, joined into every retrieval branch, so there is one place to audit.
 - **Why RRF.** Cosine distances and full-text ranks are on different scales. Fusing ranks with k = 60 avoids tuning a weighted score, and holds up when one branch returns nothing, such as an exact invoice number the embedding model handles badly.
-- **The vector cut-off.** A fixed cosine-distance cut-off drops weak neighbours, so a query with no good match returns nothing from the vector branch instead of its least-bad chunks. It was checked against a synthetic retrieval evaluation (see limitations), not against real queries.
-- **Citations.** The agent's search tool returns chunks with document IDs and is instructed to cite them. Citations are not yet checked by code.
+- **The vector cut-off.** A fixed cosine-distance cut-off drops weak neighbours, so a query with no good match returns nothing from the vector branch instead of its least-bad chunks. It was checked against a synthetic retrieval evaluation (see limitations), not against real queries. The check kept the cut-off: recall did not change between the cut-off and no cut-off. It also showed that the cut-off does not make the system abstain. For questions with no answer in the corpus, the hybrid query still returned rows (5 of 5 development questions), because distances for relevant and irrelevant chunks overlap.
+- **Citations.** The agent's search tool returns chunks with document IDs and is instructed to cite them. Since 2026-12-13 code checks every cited document ID after the reply: an ID must have appeared in a tool result or in what the user supplied in that turn, and a citation that did not is removed or flagged, including citations formatted to slip past a simple text match. The check is deny-by-default and has not been measured on real queries.
 
 ## 7. The LLM gateway
 
@@ -182,6 +192,12 @@ Sovereignty tier rules:
 - **Middle tier:** needs a documented legal basis before it may go to a cloud region.
 - **Modes:** enforce mode blocks middle-tier violations; audit mode records them and lets the call proceed. The mode is configuration, and enforcement of the middle tier is not yet the default (see limitations). The most restricted tier is blocked in both modes.
 - **A block is final for that call.** The gateway does not try the next endpoint after a sovereignty block. So a feature that may carry the most restricted tier must be routed to a local endpoint first; routed to a cloud endpoint first, its calls are refused, not rerouted. Routing order is therefore part of the safety configuration, and a misrouted feature fails closed.
+
+**Redaction and guardrails (added December 2026).** Two further stages sit in the gateway:
+- **Redaction.** For calls that may leave the box, recognised personal data is replaced with request-unique placeholders before the call. The provider and the stored call content see placeholders only. The reply is restored to the original values on the box, and a schema-repair call is built from the text the provider already saw, so originals are never sent off the box by the repair path. A residue check runs over the whole request. In enforce mode a redaction failure refuses the call; in audit mode the redacted text is sent and the failure is recorded. Audit is the appliance default. The most restricted tier never reaches the redaction service and never leaves the box.
+- **Guardrails.** Input has invisible and control characters stripped before redaction. Output is checked against the declared schema and gets one repair as a new, separately costed call; a second failure is a typed error, which workflows do not retry.
+
+Which recognisers run is a policy decision, because masking has an accuracy cost (see [limitations](#11-known-limitations-and-next-steps)). On the appliance a narrower, owner-approved set of recognisers runs, aimed at personal identifiers; it was narrowed because the broad set masked business identifiers. Names of people are still masked.
 
 **Fallback is deliberately narrow.**
 - The loop moves to the next endpoint only when the provider itself failed.
@@ -269,17 +285,28 @@ Local inference is therefore a **sovereignty option** chosen per template for da
 
 ## 11. Known limitations and next steps
 
+### Fixed since first publication
+
+| Date | Item | Measured effect |
+|---|---|---|
+| 2026-12-13 | **No idempotency key on document writes into the vault.** A key derived from the content hash and the ID of the hand-off from capture now makes a retried write return the existing document | An integration test on a throwaway database passed 7 of 7, including concurrent identical requests producing one document. With the key logic deliberately broken (two mutations), 5 of the 7 failed, as expected |
+| 2026-12-13 (policy improved 2026-12-14) | **The OCR retry path was built but switched off.** Retry with backoff and dead-lettering are live, with a written runbook | In a live drill an OCR outage caused 3 failed dispatches and all recovered on retry; a manual re-queue following the runbook was picked up 16 s after the operator action. A corrupt, unsupported or encrypted PDF is now dead-lettered on the first attempt (12 s after the drop), only when its bytes are unchanged and a second parse confirms the fault; disk-full and file-locked errors stay retryable. Before that change a corrupt PDF used 5 attempts |
+| 2026-12-13 | **Citations were not checked by code** | Not measured on real queries. Every cited document ID is now verified against what the turn retrieved; unverified citations are removed or flagged |
+| 2026-12-13 | **No gateway-level input and output checks, and no repair on malformed JSON in capture.** Input stripping, an output schema check and one repair now exist in the gateway; capture's direct path gets one repair too | The gateway test namespace passed 1,159 of 1,159 against a throwaway database; the capture extraction tests passed 1,011 with 1 skipped. Content classifiers are not built (see below) |
+| 2026-12-13 | **The fail-open defect was found by the benchmark, not by an alert.** Alerts now fire on a green document with zero AI-sourced fields and on an AI failure on a green document, and each band records its reason | Alert delivery was proven with a test alert (accepted, and a task created for each administrator group); the monitoring tests passed 465 of 465. The forced AI-outage drill was written but has not been run (see below) |
+| 2026-12-13 | **A plain build of the OCR image was incomplete.** The English recognition model is now checksum-verified in the build and the embedding model is baked in and warmed at start | The first embedding call 25 s after a cold start took 0.12 s (it had taken 8–12 s, past the client's timeout). The sidecar test suite passed 60 of 60 inside the built image |
+
+### Still limitations
+
 | Limitation | Why it matters | Next step |
 |---|---|---|
-| **Confidence is not calibrated.** In the 0.95–0.99 confidence bin, observed accuracy was only 22 of 35 fields (63%) | Some wrong values score high and can auto-approve | An offline isotonic calibration and threshold replay on the synthetic benchmark was built in December 2026; live thresholds are unchanged until it is validated on more data |
-| **The few-shot gain has not been measured** | The loop works end to end, but its accuracy benefit is unproven | A/B the benchmark with few-shot off and on, using corrections seeded from a separate synthetic batch |
-| **Retrieval quality measured only on synthetic data** | A retrieval evaluation with a vector cut-off calibration was built in December 2026 on a synthetic corpus; there is no figure on real queries | Label a sample of real queries and repeat |
-| **Sovereignty runs in audit mode by default** | Middle-tier data can reach the cloud with only a would-block record; only the most restricted tier is hard-blocked | Turn on enforce mode once a redaction stage exists |
-| **No PII redaction before cloud calls** | Enforce mode can only refuse, not redact, which limits what can use cloud models | Add a redaction stage before the sovereignty gate |
-| **No gateway-level input and output guardrails** | Each feature validates its own outputs | Shared guardrail and schema-repair stages in the gateway |
-| **The completeness floor covers header fields; line items only on truncation** | A document with a missing line item can still be green | Extend the floor to line-item completeness |
+| **Live confidence is not calibrated.** In the 0.95–0.99 confidence bin, observed accuracy was only 22 of 35 fields (63%) | Some wrong values score high and can auto-approve | An offline isotonic calibration, fitted on a train split of the synthetic benchmark and scored on a held-out split, cut expected calibration error from 0.093 to 0.027; 5-fold grouped cross-validation gave about 0.135 to 0.085. Replayed at the live thresholds and scored only on documents the calibrator was not fitted on, across two runs of 60 documents, silent errors fell from 6 to 4 and auto-approved (green) documents from 90 to 72–74 of 120. Header fields only, synthetic data, not deployed |
+| **Few-shot has no demonstrated document-level gain** | The loop works and moved the two targeted fields (date 57 to 60 of 60, order number 46 to 49 of 60, in both runs with examples), but fully correct documents stayed within noise | A larger correction set and more repeats |
+| **Retrieval quality is measured only on synthetic data, and the cut-off does not abstain** | On a 63-document synthetic corpus, hybrid retrieval found the right document in the top 5 for 84 of 91 questions (0.923, 95% CI 0.850–0.962; MRR 0.715) against 82 of 91 (MRR 0.662) for vector-only. There is no figure on real queries, and no abstention signal | Label a sample of real queries; find a signal that separates answerable from unanswerable questions |
+| **Sovereignty runs in audit mode by default** | Middle-tier data can reach the cloud with only a would-block record; only the most restricted tier is hard-blocked | The enforce-mode decision is waiting on the redaction results below |
+| **Redaction costs accuracy and is incomplete in capture** | With the default recogniser set, one 60-document synthetic run fell to 32% fully correct: three recognisers built for identity numbers, licence numbers and dates fired 2,069, 695 and 860 times, mostly on SKUs, serials, order and account numbers and dates. With the appliance's narrower policy it was 61.7% and 63.3% over two runs, against 65% unredacted. Silent-error documents were 7 and 6, against 7 unredacted. The release gate still fails those runs: two auto-approved header errors repeat, the measured cost of masking names, because a masked name cannot be repaired. Every capture call is still recorded as "redaction incomplete" (a name tagged in one place and missed in another), and redaction runs in audit mode by default, so today these partly redacted capture prompts are still sent to the cloud provider with the failure recorded; enforce mode would refuse them | Decide between strict and audit behaviour for capture; reduce the incomplete-redaction rate |
+| **No content classifiers in the gateway** | Input and output checks are structural (characters, schema). Nothing classifies the meaning of a prompt or reply | Build a content-classifier stage (designed, not built) |
+| **The completeness floor covers line items only where a template declares a row pattern** | A document with a missing line item can still be green on a template without one. Offline on stored synthetic results it caught 9 of 18 short line-item results with no false ambers, but the pattern was chosen on the same data. In live runs line-item-only silent errors went from 4 to 2 and 1, within noise | Declare row patterns on real templates and measure on a held-out set |
 | **No automatic cloud-to-local failover** | During a provider outage, cloud-routed extraction fails and is escalated for review | Deliberate for now, given the local accuracy gap |
-| **The OCR retry path is built but switched off** | Pending a soak test | Enable after soak; document dead-letter handling |
-| **No idempotency key on document writes into the vault** | A retried write could duplicate a document | Add an idempotency key |
-| **The release gate is not in CI** | Since December 2026 the extraction benchmark is a required pre-release check with a measured noise floor, but it is run by hand, not on every merge | Run it in CI on a schedule and before tagged releases |
-| **Monitoring** | The fail-open defect was found by the benchmark, not by an alert | Alert on green documents with zero AI-sourced fields, and on AI failure rate rising while the green rate stays flat |
+| **Monitoring is tasks only, and the forced-failure drill has not run** | Alerts appear as tasks for administrators and as log events; the appliance has no paging or log aggregation | Add a delivery channel; run the drill |
+| **The release gate is not in CI** | The extraction benchmark is a required pre-release check with a measured noise floor, but it is run by hand. Offline-test workflows exist for the platform and screening repositories but have not yet been run on the hosting service or made required checks | Run it on a schedule and before tagged releases; require the offline checks on merge |

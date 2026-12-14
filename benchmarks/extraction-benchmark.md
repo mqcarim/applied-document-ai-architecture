@@ -74,7 +74,28 @@ In the 0.95–0.99 confidence bin, observed accuracy was only **22 of 35 fields 
 What this means in practice:
 - Thresholds alone cannot remove silent errors.
 - The score is used only together with worst-field banding and the completeness floor.
-- Calibration is listed as a [known limitation](../docs/sovereign-ai-platform.md#11-known-limitations-and-next-steps).
+- Live confidence is still uncalibrated, and is listed as a [known limitation](../docs/sovereign-ai-platform.md#11-known-limitations-and-next-steps).
+
+**Offline calibration (December 2026, synthetic, header fields only).** An isotonic calibration fitted on a train split and scored on a held-out split reduced expected calibration error from **0.093 to 0.027** and the Brier score from 0.0859 to 0.0745. 5-fold cross-validation grouped by document gave a smaller gain: about **0.135 to 0.085**. Replayed at the live thresholds and scored only on documents the calibrator was not fitted on, across two runs of 60 documents, silent errors fell from 6 to 4 while auto-approved (green) documents fell from 90 to 72–74 of 120, so the safer result means fewer documents are auto-approved. It is not deployed.
+
+### After the December 2026 defect fixes
+
+The same 60 synthetic documents were run again after the fixes described in the [platform write-up](../docs/sovereign-ai-platform.md#11-known-limitations-and-next-steps). The unredacted run above (r2) is the comparison.
+
+**PII redaction.** The first version of the redaction gate discarded its placeholder map, so callers received placeholders instead of values. This version was deployed for under a day before this benchmark run caught it:
+
+| Run | Redaction | Fully correct | Silent-error documents |
+|---|---|---|---|
+| r2 | none | 65% | 7 |
+| r4 | first version, placeholders returned to callers | **7%** | 20 |
+| r5 | restored on the box, default recogniser set | **32%** | 11 |
+| r6 / r6b | restored on the box, the appliance's narrower policy | **61.7% / 63.3%** | 7 / 6 |
+
+With the default recogniser set, in run r5 three recognisers built for identity numbers, licence numbers and dates fired 2,069, 695 and 860 times, mostly on SKUs, serials, order and account numbers and dates. The appliance then moved to a narrower, owner-approved set of recognisers aimed at personal identifiers; names of people are still masked. The release gate **still fails** r6 and r6b: two auto-approved header errors repeat in both. They are the measured cost of masking names, because a masked name cannot be repaired from the page. This is an open limitation, not a pass.
+
+**Line-item completeness floor.** Line-item-only silent errors were 4 in the baseline, 2 in r6 and 1 in r6b; line-item recall was 91.8% and 92.9% against 92.5%, within noise. The gate's line-item checks passed.
+
+**Few-shot A/B.** Two runs with few-shot off (r6, r6b) and two with it on (r7, r7b), with 11 corrections from a separate synthetic batch. Fully correct: 61.7% and 63.3% off, 65.0% and 61.7% on; silent-error documents 7 and 6 off, 4 and 7 on. At document level the runs are within noise. The two targeted fields improved in both runs with examples: date 57 to 60 of 60 and order number 46 to 49 of 60. See [few-shot learning](../docs/sovereign-ai-platform.md#5-few-shot-learning-from-reviewer-corrections).
 
 ### On-box comparison
 The same prompts were sent to a 7-billion-parameter local model on CPU and to the cloud pipeline, using 12 of the synthetic documents:
@@ -143,7 +164,8 @@ The two lost documents had been silent errors before. They left the count withou
 - **Guard it with a gate.** A benchmark that finds a defect should then gate releases, so the defect cannot come back unnoticed.
 
 **Follow-ups**
-- Alert on green documents with zero AI-sourced fields.
-- Alert when the AI failure rate rises while the green rate stays flat.
-- Record the reason for each band with the result.
-- Make the synthetic benchmark a release gate: done in December 2026, as a pre-release check with a measured noise floor.
+- Alert on green documents with zero AI-sourced fields: done 2026-12-13.
+- Alert on an AI failure on a green document, with a rise raised as a warning: done 2026-12-13. Alerts reach administrators as tasks, and delivery was proven with a test alert. The forced AI-outage drill was written but has not been run.
+- Record the reason for each band with the result: done 2026-12-13.
+- Make the synthetic benchmark a release gate: done in December 2026, as a pre-release check with a measured noise floor, run by hand.
+- Extend the floor to line items: partly done; see the [limitations](../docs/sovereign-ai-platform.md#11-known-limitations-and-next-steps).

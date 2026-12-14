@@ -29,5 +29,5 @@ flowchart TD
 
 **How to read it**
 - **Confidence is grounded in the page.** It measures whether the value appears in the OCR text, not how sure the model was.
-- **The floor can only escalate.** An AI failure, an empty answer or a truncated header answer goes red. A blank required field or a truncated line-item answer goes at least amber. A failed extraction therefore cannot be auto-approved. This floor was added after the [fail-open defect](../benchmarks/extraction-benchmark.md#case-study-the-fail-open-defect).
+- **The floor can only escalate.** An AI failure, an empty answer or a truncated header answer goes red. A blank required field or a truncated line-item answer goes at least amber, and so does a line-item list shorter than the rows counted on the page, on templates that declare how to recognise a row. A failed extraction therefore cannot be auto-approved. This floor was added after the [fail-open defect](../benchmarks/extraction-benchmark.md#case-study-the-fail-open-defect).
 - **Corrections become examples.** Reviewer corrections are retrieved for later documents of the same template.
